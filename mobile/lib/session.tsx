@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState as RNAppState } from 'react-native';
 
 import { supabase } from './supabase';
 import type { Household, Member } from './types';
@@ -21,6 +22,7 @@ interface AppState {
 
 const Ctx = createContext<AppState | null>(null);
 const ACTIVE_MEMBER_KEY = 'finanzas.activeMember';
+const REALTIME_TABLES = ['transactions', 'accounts', 'cards', 'members', 'alerts', 'reminders', 'receipts'];
 
 interface HouseholdState {
   household: Household | null;
@@ -91,6 +93,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!userId) return;
     apply(userId, await fetchHouseholdState(userId));
   }, [userId, apply]);
+
+  // Tiempo real: si alguien registra algo en otro teléfono (aunque compartan correo),
+  // este se actualiza solo. También se refresca al volver la app a primer plano.
+  const householdId = state.household?.id ?? null;
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+  useEffect(() => {
+    if (!householdId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => refreshRef.current(), 700);
+    };
+    const channel = supabase.channel(`hogar-${householdId}`);
+    for (const table of REALTIME_TABLES) {
+      channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `household_id=eq.${householdId}` }, schedule);
+    }
+    channel.subscribe();
+    const sub = RNAppState.addEventListener('change', (s) => s === 'active' && schedule());
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+      supabase.removeChannel(channel);
+    };
+  }, [householdId]);
 
   const setActiveMember = useCallback((id: string) => {
     localStorage.setItem(ACTIVE_MEMBER_KEY, id);

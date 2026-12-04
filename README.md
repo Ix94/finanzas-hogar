@@ -21,6 +21,8 @@ endeudamiento y genera **alertas para no caer en mora**.
 | Bucket privado para fotos de tickets | ✅ |
 | Tickets y facturas por artículo (tablas, análisis, conciliación) | ✅ base de datos · ⏳ app e IA |
 | App móvil (Expo): login, hogar, perfiles, tarjetas, registro rápido, resumen, fotos | ✅ |
+| **Asistente**: recordatorios compartidos, alarmas y notificaciones con permisos, tiempo real entre teléfonos | ✅ ver [docs/ASISTENTE.md](docs/ASISTENTE.md) |
+| **Análisis**: salud financiera 0–100, qué hacer ahora, 6 meses, presupuestos, plan de deudas | ✅ |
 | APK de Android compilado en GitHub Actions | ✅ workflow listo |
 | iPhone | 🟡 web en pantalla de inicio ya · nativa en Etapa 2 |
 
@@ -29,12 +31,14 @@ endeudamiento y genera **alertas para no caer en mora**.
 ```
 docs/PLAN.md                        Plan de producto, arquitectura y roadmap
 docs/ANDROID.md · docs/IOS.md       Cómo instalar en cada plataforma
+docs/ASISTENTE.md                   Alarmas, correo compartido, análisis
 mobile/                             App Expo (React Native + TypeScript)
   app/                              Pantallas (Expo Router)
   lib/                              Supabase, sesión, formato, fotos
 supabase/migrations/0001_init.sql   Tablas, funciones, RLS, vistas, Storage
 supabase/migrations/0002_alerts.sql Alertas anti-mora
 supabase/migrations/0003_receipts.sql Tickets/facturas con detalle por artículo
+supabase/migrations/0004_assistant.sql Recordatorios, presupuestos, flujo mensual, tiempo real
 .github/workflows/                  APK de Android y keep-alive de Supabase
 ```
 
@@ -45,7 +49,7 @@ supabase/migrations/0003_receipts.sql Tickets/facturas con detalle por artículo
 2. Guarda la contraseña de la base de datos en un lugar seguro.
 
 ### 2. Aplicar las migraciones
-Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql` y `0003_receipts.sql`.
+Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql`, `0003_receipts.sql` y `0004_assistant.sql`.
 
 Opción CLI:
 ```bash

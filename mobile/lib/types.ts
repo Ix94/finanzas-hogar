@@ -135,3 +135,24 @@ export const TX_KIND_LABEL: Record<TransactionKind, string> = {
   interest: 'Intereses',
   refund: 'Devolución',
 };
+
+export type { ReminderLike as Reminder } from './plan';
+
+export interface MonthlyCashflow {
+  month: string;
+  income: number;
+  refunds: number;
+  expenses: number;
+  fees_interest: number;
+  card_payments: number;
+  personal_expenses: number;
+}
+
+export interface BudgetStatus {
+  category_id: string;
+  name: string;
+  icon: string | null;
+  monthly_limit: number;
+  spent: number;
+  pct: number;
+}

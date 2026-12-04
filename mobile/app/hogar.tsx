@@ -49,7 +49,7 @@ export default function Hogar() {
   const mine = members.filter((m) => myMemberIds.includes(m.id));
 
   return (
-    <Screen onRefresh={refresh}>
+    <Screen onRefresh={refresh} edges={['bottom']}>
       <Card>
         <H2>{household?.name}</H2>
         <Muted>Moneda: {household?.currency}</Muted>

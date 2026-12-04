@@ -6,9 +6,12 @@ import 'react-native-reanimated';
 
 import { C, Loading } from '@/components/ui';
 import { AppProvider, useApp } from '@/lib/session';
+import { configureNotifications } from '@/lib/notifications';
 import { isConfigured } from '@/lib/supabase';
 
 export { ErrorBoundary } from 'expo-router';
+
+configureNotifications();
 
 export default function RootLayout() {
   return (
@@ -49,6 +52,7 @@ function Navigator() {
         <Stack.Screen name="nuevo" options={{ title: 'Nuevo movimiento', presentation: 'modal' }} />
         <Stack.Screen name="cuenta-nueva" options={{ title: 'Nueva cuenta o tarjeta de crédito', presentation: 'modal' }} />
         <Stack.Screen name="tarjeta-nueva" options={{ title: 'Nuevo plástico', presentation: 'modal' }} />
+        <Stack.Screen name="hogar" options={{ title: 'Hogar y personas' }} />
       </Stack.Protected>
     </Stack>
   );

@@ -247,16 +247,17 @@ Cada fase termina con algo **usable en el teléfono**.
 - Disposición de efectivo y comisiones.
 - **Foto del ticket / estado de cuenta** (Storage, compresión en el teléfono).
 
-### Fase 3 — Salud financiera (1 semana)
+### Fase 3 — Salud financiera (1 semana) · ✅ pestaña Análisis
 - Dashboard con semáforos e indicadores de §4.4.
 - Gráficos de §4.5.
 
 ### Fase 4 — Alertas anti-mora (1 semana)
 - `generate_alerts()` diario con pg_cron.
 - Bandeja de alertas en la app.
-- Notificaciones push (Web Push vía Edge Function).
+- ✅ Recordatorios del hogar y alarmas locales con permisos (ver `docs/ASISTENTE.md`).
+- Notificaciones push remotas (Expo Push + FCM, gratis).
 
-### Fase 5 — Plan para salir de deudas (1 semana)
+### Fase 5 — Plan para salir de deudas (1 semana) · ✅ simulador
 - Simulador avalancha / bola de nieve.
 - Calendario de pagos por quincena, mejor día para comprar, plan anti-bicicleta.
 
