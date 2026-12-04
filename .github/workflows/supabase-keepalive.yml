@@ -1,0 +1,24 @@
+# Supabase (plan gratuito) pausa los proyectos tras 7 días sin actividad.
+# Este workflow hace una consulta ligera cada 3 días para mantenerlo activo.
+# Requiere los secrets del repositorio SUPABASE_URL y SUPABASE_ANON_KEY.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "17 14 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar la API de Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ]; then echo "Falta el secret SUPABASE_URL"; exit 1; fi
+          curl -fsS "$SUPABASE_URL/rest/v1/households?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" -o /dev/null
+          echo "Supabase activo"
