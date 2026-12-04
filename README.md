@@ -5,9 +5,10 @@ todo junto. Maneja varias tarjetas de crédito y débito, distingue **titular** 
 detecta cuando **pagas una tarjeta con otra** (deuda rodada), muestra niveles de
 endeudamiento y genera **alertas para no caer en mora**.
 
-100% gratis: **Supabase** (base de datos, login, fotos) + **Next.js PWA** (se instala en el teléfono).
+100% gratis: **Supabase** (base de datos, login, fotos) + **Expo / React Native**
+(un solo código para Android, iPhone y web).
 
-📄 Plan completo: [`docs/PLAN.md`](docs/PLAN.md)
+📄 Plan completo: [`docs/PLAN.md`](docs/PLAN.md) · 🤖 [Android (APK)](docs/ANDROID.md) · 🍎 [iPhone](docs/IOS.md)
 
 ## Estado
 
@@ -18,15 +19,21 @@ endeudamiento y genera **alertas para no caer en mora**.
 | Saldos, deuda, % de uso, deuda rodada, duplicados | ✅ vistas SQL |
 | Alertas: vence pronto, vencido, uso alto, deuda rodada | ✅ `generate_alerts()` |
 | Bucket privado para fotos de tickets | ✅ |
-| App web (Next.js) | ⏳ Fase 1 |
+| App móvil (Expo): login, hogar, perfiles, tarjetas, registro rápido, resumen, fotos | ✅ |
+| APK de Android compilado en GitHub Actions | ✅ workflow listo |
+| iPhone | 🟡 web en pantalla de inicio ya · nativa en Etapa 2 |
 
 ## Estructura
 
 ```
 docs/PLAN.md                        Plan de producto, arquitectura y roadmap
+docs/ANDROID.md · docs/IOS.md       Cómo instalar en cada plataforma
+mobile/                             App Expo (React Native + TypeScript)
+  app/                              Pantallas (Expo Router)
+  lib/                              Supabase, sesión, formato, fotos
 supabase/migrations/0001_init.sql   Tablas, funciones, RLS, vistas, Storage
 supabase/migrations/0002_alerts.sql Alertas anti-mora
-.github/workflows/                  Keep-alive para Supabase gratis
+.github/workflows/                  APK de Android y keep-alive de Supabase
 ```
 
 ## Puesta en marcha
@@ -53,17 +60,20 @@ select cron.schedule('alertas-diarias', '0 14 * * *', 'select public.generate_al
 ```
 
 ### 4. Configurar el login
-**Authentication → Providers**: deja activo *Email* (enlace mágico). Opcional: *Google*.
-En **URL Configuration** agrega `http://localhost:3000` y, después, tu dominio de Vercel.
+**Authentication → Sign In / Providers → Email**: la app usa **correo y contraseña**.
+- *Confirm email* activado (recomendado): al crear la cuenta llega un correo; se confirma y se entra.
+- Si lo desactivas, la familia entra de inmediato sin confirmar.
 
-### 5. Secrets del keep-alive en GitHub
+En **URL Configuration** pon como *Site URL* la dirección de la versión web, si la publicas (ver `docs/IOS.md`).
+
+### 5. Secrets en GitHub
 Repositorio → **Settings → Secrets and variables → Actions**:
-- `SUPABASE_URL` = `https://TU-PROYECTO.supabase.co`
-- `SUPABASE_ANON_KEY` = la *anon public key*
+- `SUPABASE_URL` y `SUPABASE_ANON_KEY` → keep-alive.
+- `EXPO_PUBLIC_SUPABASE_URL` y `EXPO_PUBLIC_SUPABASE_ANON_KEY` → APK (mismos valores).
 
-### 6. App web (Fase 1)
-Se generará con Next.js + Tailwind + shadcn/ui + Recharts y se desplegará gratis en Vercel.
-Copia `.env.example` a `.env.local` con tus llaves.
+### 6. Compilar e instalar
+- Android: **Actions → Android APK → Run workflow** y sigue [`docs/ANDROID.md`](docs/ANDROID.md).
+- iPhone: [`docs/IOS.md`](docs/IOS.md).
 
 ## Cómo funcionan las identidades
 

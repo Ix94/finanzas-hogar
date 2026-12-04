@@ -1,0 +1,107 @@
+import { useState } from 'react';
+import { Alert, Share, Text, View } from 'react-native';
+
+import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
+import { useApp } from '@/lib/session';
+import { supabase } from '@/lib/supabase';
+
+const COLORS = ['#4f46e5', '#db2777', '#059669', '#d97706', '#0891b2', '#7c3aed', '#dc2626'];
+
+export default function Hogar() {
+  const { household, members, myMemberIds, activeMember, setActiveMember, refresh, signOut, session } = useApp();
+  const [newName, setNewName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function share() {
+    if (!household) return;
+    await Share.share({
+      message: `Únete a “${household.name}” en Finanzas Hogar con el código ${household.invite_code}`,
+    });
+  }
+
+  async function addMember() {
+    if (!household || !newName.trim()) return;
+    setBusy(true);
+    const { error } = await supabase.from('members').insert({
+      household_id: household.id,
+      display_name: newName.trim(),
+      color: COLORS[members.length % COLORS.length],
+    });
+    setBusy(false);
+    if (error) return Alert.alert('Error', error.message);
+    setNewName('');
+    refresh();
+  }
+
+  async function linkToMe(id: string) {
+    const { error } = await supabase.rpc('link_member_to_me', { p_member_id: id });
+    if (error) Alert.alert('Error', error.message);
+    else refresh();
+  }
+
+  async function unlink(id: string) {
+    if (myMemberIds.length <= 1) return Alert.alert('No se puede', 'Tu cuenta debe representar al menos a una persona.');
+    const { error } = await supabase.from('member_users').delete().eq('member_id', id).eq('user_id', session!.user.id);
+    if (error) Alert.alert('Error', error.message);
+    else refresh();
+  }
+
+  const mine = members.filter((m) => myMemberIds.includes(m.id));
+
+  return (
+    <Screen onRefresh={refresh}>
+      <Card>
+        <H2>{household?.name}</H2>
+        <Muted>Moneda: {household?.currency}</Muted>
+        <Label>Código de invitación</Label>
+        <Row>
+          <Text selectable style={{ fontSize: 28, fontWeight: '800', letterSpacing: 4, color: C.primary }}>
+            {household?.invite_code}
+          </Text>
+          <Chip label="Compartir" onPress={share} />
+        </Row>
+        <Muted>Quien tenga este código y su propio correo puede ver y registrar los mismos movimientos.</Muted>
+      </Card>
+
+      <Card>
+        <H2>¿Quién está usando el teléfono?</H2>
+        <Muted>Si comparten este correo, cambia de perfil antes de registrar. Cada gasto queda a nombre de quien lo hizo.</Muted>
+        <ChipRow>
+          {mine.map((m) => (
+            <Chip key={m.id} label={m.display_name} color={m.color} selected={activeMember?.id === m.id} onPress={() => setActiveMember(m.id)} />
+          ))}
+        </ChipRow>
+      </Card>
+
+      <Card>
+        <H2>Personas del hogar</H2>
+        {members.filter((m) => !m.archived).map((m) => {
+          const isMine = myMemberIds.includes(m.id);
+          return (
+            <Row key={m.id} style={{ paddingVertical: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: m.color }} />
+                <Text style={{ color: C.text, fontSize: 15 }}>{m.display_name}</Text>
+              </View>
+              {isMine ? (
+                <Text onPress={() => unlink(m.id)} style={{ color: C.muted, fontSize: 13 }}>
+                  En este correo · quitar
+                </Text>
+              ) : (
+                <Text onPress={() => linkToMe(m.id)} style={{ color: C.primary, fontSize: 13, fontWeight: '600' }}>
+                  Usar también en este correo
+                </Text>
+              )}
+            </Row>
+          );
+        })}
+        <Label>Agregar persona (hijos, abuelos… no necesitan correo)</Label>
+        <Input value={newName} onChangeText={setNewName} placeholder="Nombre" />
+        <Button title="Agregar persona" onPress={addMember} loading={busy} variant="secondary" disabled={!newName.trim()} />
+      </Card>
+
+      <Muted style={{ textAlign: 'center' }}>Sesión: {session?.user.email}</Muted>
+      <Button title="Cerrar sesión" onPress={signOut} variant="secondary" />
+    </Screen>
+  );
+}

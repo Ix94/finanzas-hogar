@@ -1,0 +1,191 @@
+import { router } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
+
+import { Button, C, Card, Empty, H2, Loading, Muted, ProgressBar, Row, Screen } from '@/components/ui';
+import { isoDate, money, shortDate, utilizationColor } from '@/lib/format';
+import { useApp, useHouseholdData } from '@/lib/session';
+import { supabase } from '@/lib/supabase';
+import type { AccountBalance, Alert, DebtOverview, PaymentStatus } from '@/lib/types';
+
+interface Dashboard {
+  balances: AccountBalance[];
+  debts: DebtOverview[];
+  payments: PaymentStatus[];
+  alerts: Alert[];
+  byCategory: { name: string; total: number }[];
+  monthIncome: number;
+  monthFees: number;
+}
+
+const EMPTY: Dashboard = { balances: [], debts: [], payments: [], alerts: [], byCategory: [], monthIncome: 0, monthFees: 0 };
+
+async function load(householdId: string): Promise<Dashboard> {
+  const month = isoDate().slice(0, 8) + '01';
+  const [balances, debts, payments, alerts, spending, cats, income] = await Promise.all([
+    supabase.from('account_balances').select('*').eq('household_id', householdId),
+    supabase.from('debt_overview').select('*').eq('household_id', householdId).order('utilization_pct', { ascending: false }),
+    supabase.from('payment_status').select('*').eq('household_id', householdId).order('days_left'),
+    supabase.from('alerts').select('*').eq('household_id', householdId).is('read_at', null).order('created_at', { ascending: false }).limit(10),
+    supabase.from('monthly_spending').select('category_id, total').eq('household_id', householdId).eq('month', month),
+    supabase.from('categories').select('id, name, icon').eq('household_id', householdId),
+    supabase.from('transactions').select('amount, kind').eq('household_id', householdId).gte('occurred_on', month).in('kind', ['income', 'fee', 'interest']),
+  ]);
+  const catName = new Map((cats.data ?? []).map((c) => [c.id, `${c.icon ?? ''} ${c.name}`.trim()]));
+  const sums = new Map<string, number>();
+  for (const row of spending.data ?? []) {
+    const key = row.category_id ? catName.get(row.category_id) ?? 'Otros' : 'Sin categoría';
+    sums.set(key, (sums.get(key) ?? 0) + Number(row.total));
+  }
+  const tx = income.data ?? [];
+  return {
+    balances: balances.data ?? [],
+    debts: debts.data ?? [],
+    payments: (payments.data ?? []).filter((p) => Number(p.required_payment) - Number(p.paid_since_cut) > 0),
+    alerts: alerts.data ?? [],
+    byCategory: [...sums.entries()].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total),
+    monthIncome: tx.filter((t) => t.kind === 'income').reduce((a, t) => a + Number(t.amount), 0),
+    monthFees: tx.filter((t) => t.kind !== 'income').reduce((a, t) => a + Number(t.amount), 0),
+  };
+}
+
+export default function Resumen() {
+  const { household, refresh } = useApp();
+  const [d, loading] = useHouseholdData(load, EMPTY);
+  const cur = household?.currency ?? 'MXN';
+
+  if (loading && d === EMPTY) return <Loading />;
+
+  const totalDebt = d.debts.reduce((a, x) => a + Number(x.debt), 0);
+  const totalLimit = d.debts.reduce((a, x) => a + Number(x.credit_limit ?? 0), 0);
+  const globalPct = totalLimit > 0 ? (totalDebt / totalLimit) * 100 : 0;
+  const liquid = d.balances
+    .filter((b) => b.kind === 'debit' || b.kind === 'cash' || b.kind === 'savings')
+    .reduce((a, b) => a + Number(b.balance), 0);
+  const maxCat = Math.max(1, ...d.byCategory.map((c) => c.total));
+  const noAccounts = d.balances.length === 0;
+
+  async function markRead(id: string) {
+    await supabase.from('alerts').update({ read_at: new Date().toISOString() }).eq('id', id);
+    refresh();
+  }
+
+  return (
+    <Screen onRefresh={refresh} refreshing={loading}>
+      {noAccounts ? (
+        <Card>
+          <H2>Empecemos 👋</H2>
+          <Muted>Agrega las cuentas de débito y las tarjetas de crédito de la casa para ver tu panorama.</Muted>
+          <Button title="Agregar cuenta o tarjeta" onPress={() => router.push('/cuenta-nueva')} />
+        </Card>
+      ) : null}
+
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Kpi label="Deuda en tarjetas" value={money(totalDebt, cur)} color={totalDebt > 0 ? C.danger : C.ok} />
+        <Kpi label="Disponible (débito y efectivo)" value={money(liquid, cur)} color={C.text} />
+      </View>
+      <Card>
+        <Row>
+          <H2>Uso de crédito total</H2>
+          <Text style={{ fontWeight: '700', color: utilizationColor(globalPct) }}>{globalPct.toFixed(0)}%</Text>
+        </Row>
+        <ProgressBar pct={globalPct} color={utilizationColor(globalPct)} />
+        <Muted>
+          {money(totalDebt, cur)} de {money(totalLimit, cur)}. La línea gris marca el 30% recomendado.
+          {d.monthIncome > 0 ? ` Deuda/ingreso del mes: ${(totalDebt / d.monthIncome).toFixed(1)}×.` : ''}
+        </Muted>
+        {d.monthFees > 0 ? (
+          <Text style={{ color: C.danger, fontWeight: '600' }}>Intereses y comisiones este mes: {money(d.monthFees, cur)}</Text>
+        ) : null}
+      </Card>
+
+      {d.alerts.length > 0 ? (
+        <Card>
+          <H2>Alertas</H2>
+          {d.alerts.map((a) => (
+            <Pressable key={a.id} onLongPress={() => markRead(a.id)} style={{ borderLeftWidth: 4, borderLeftColor: sevColor(a.severity), paddingLeft: 10, paddingVertical: 4 }}>
+              <Text style={{ fontWeight: '700', color: C.text }}>{a.title}</Text>
+              <Muted>{a.body}</Muted>
+              <Text onPress={() => markRead(a.id)} style={{ color: C.primary, fontSize: 13, marginTop: 2 }}>
+                Entendido
+              </Text>
+            </Pressable>
+          ))}
+        </Card>
+      ) : null}
+
+      {d.payments.length > 0 ? (
+        <Card>
+          <H2>Próximos pagos</H2>
+          {d.payments.map((p) => {
+            const pending = Number(p.required_payment) - Number(p.paid_since_cut);
+            const color = p.days_left < 0 ? C.danger : p.days_left <= 3 ? C.warning : C.text;
+            return (
+              <Row key={p.account_id} style={{ paddingVertical: 4 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '600', color: C.text }}>{p.name}</Text>
+                  <Muted>
+                    {p.days_left < 0 ? `Venció el ${shortDate(p.due_date)}` : `Límite ${shortDate(p.due_date)} · ${p.days_left === 0 ? 'hoy' : `en ${p.days_left} días`}`}
+                  </Muted>
+                </View>
+                <Text style={{ fontWeight: '700', color }}>{money(pending, cur)}</Text>
+              </Row>
+            );
+          })}
+          <Muted>Monto para no generar intereses, menos lo que ya pagaste desde el corte.</Muted>
+        </Card>
+      ) : null}
+
+      {d.debts.length > 0 ? (
+        <Card>
+          <H2>Tarjetas de crédito</H2>
+          {d.debts.map((x) => (
+            <View key={x.account_id} style={{ gap: 4, paddingVertical: 6 }}>
+              <Row>
+                <Text style={{ fontWeight: '600', color: C.text, flex: 1 }}>
+                  {x.name}
+                  {x.additional_cards > 0 ? <Text style={{ color: C.muted, fontWeight: '400' }}>{`  · ${x.additional_cards} adicional(es)`}</Text> : null}
+                </Text>
+                <Text style={{ fontWeight: '700', color: utilizationColor(x.utilization_pct) }}>
+                  {x.utilization_pct != null ? `${Number(x.utilization_pct).toFixed(0)}%` : '—'}
+                </Text>
+              </Row>
+              <ProgressBar pct={Number(x.utilization_pct ?? 0)} color={utilizationColor(x.utilization_pct)} />
+              <Muted>
+                Debes {money(x.debt, cur)} · disponible {money(x.available, cur)} · corte {shortDate(x.next_cut)} · pago {shortDate(x.due_date)}
+              </Muted>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+
+      <Card>
+        <H2>Gasto del mes por categoría</H2>
+        {d.byCategory.length === 0 ? <Empty>Sin gastos este mes.</Empty> : null}
+        {d.byCategory.slice(0, 8).map((c) => (
+          <View key={c.name} style={{ gap: 3 }}>
+            <Row>
+              <Text style={{ color: C.text }}>{c.name}</Text>
+              <Text style={{ color: C.text, fontWeight: '600' }}>{money(c.total, cur)}</Text>
+            </Row>
+            <ProgressBar pct={(c.total / maxCat) * 100} color={C.primary} mark30={false} />
+          </View>
+        ))}
+      </Card>
+    </Screen>
+  );
+}
+
+function Kpi({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <Card style={{ flex: 1 }}>
+      <Muted>{label}</Muted>
+      <Text style={{ fontSize: 20, fontWeight: '700', color }} adjustsFontSizeToFit numberOfLines={1}>
+        {value}
+      </Text>
+    </Card>
+  );
+}
+
+function sevColor(s: Alert['severity']) {
+  return s === 'danger' ? C.danger : s === 'warning' ? C.warning : C.primary;
+}

@@ -1,0 +1,137 @@
+export type AccountKind = 'debit' | 'credit' | 'cash' | 'savings' | 'loan';
+export type CardRole = 'titular' | 'adicional';
+export type TransactionKind =
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'card_payment'
+  | 'cash_advance'
+  | 'fee'
+  | 'interest'
+  | 'refund';
+
+export interface Household {
+  id: string;
+  name: string;
+  currency: string;
+  invite_code: string;
+}
+
+export interface Member {
+  id: string;
+  household_id: string;
+  display_name: string;
+  color: string;
+  archived: boolean;
+}
+
+export interface Account {
+  id: string;
+  household_id: string;
+  kind: AccountKind;
+  name: string;
+  bank: string | null;
+  owner_member_id: string | null;
+  opening_balance: number;
+  credit_limit: number | null;
+  statement_day: number | null;
+  payment_due_days: number | null;
+  annual_interest_rate: number | null;
+  archived: boolean;
+}
+
+export interface Card {
+  id: string;
+  household_id: string;
+  account_id: string;
+  holder_member_id: string;
+  role: CardRole;
+  last4: string | null;
+  nickname: string | null;
+  archived: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  icon: string | null;
+  is_income: boolean;
+}
+
+export interface Transaction {
+  id: string;
+  kind: TransactionKind;
+  amount: number;
+  occurred_on: string;
+  account_id: string;
+  card_id: string | null;
+  to_account_id: string | null;
+  member_id: string | null;
+  category_id: string | null;
+  description: string | null;
+  installments: number;
+  receipt_path: string | null;
+  created_at: string;
+}
+
+export interface AccountBalance {
+  account_id: string;
+  kind: AccountKind;
+  name: string;
+  bank: string | null;
+  balance: number;
+  credit_limit: number | null;
+}
+
+export interface DebtOverview {
+  account_id: string;
+  name: string;
+  bank: string | null;
+  owner_member_id: string | null;
+  debt: number;
+  credit_limit: number | null;
+  available: number | null;
+  utilization_pct: number | null;
+  last_cut: string | null;
+  due_date: string | null;
+  next_cut: string | null;
+  additional_cards: number;
+}
+
+export interface PaymentStatus {
+  account_id: string;
+  name: string;
+  due_date: string;
+  required_payment: number;
+  paid_since_cut: number;
+  days_left: number;
+}
+
+export interface Alert {
+  id: string;
+  type: string;
+  severity: 'info' | 'warning' | 'danger';
+  title: string;
+  body: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export const ACCOUNT_KIND_LABEL: Record<AccountKind, string> = {
+  debit: 'Débito',
+  credit: 'Crédito',
+  cash: 'Efectivo',
+  savings: 'Ahorro',
+  loan: 'Préstamo',
+};
+
+export const TX_KIND_LABEL: Record<TransactionKind, string> = {
+  expense: 'Gasto',
+  income: 'Ingreso',
+  transfer: 'Transferencia',
+  card_payment: 'Pago de tarjeta',
+  cash_advance: 'Disposición de efectivo',
+  fee: 'Comisión',
+  interest: 'Intereses',
+  refund: 'Devolución',
+};

@@ -36,8 +36,8 @@ vea en una sola pantalla: deuda total, uso de crédito, próximos vencimientos y
    fecha de corte, fecha límite de pago y "pago para no generar intereses".
 5. **Alertas accionables, no ruido.** Cada alerta dice qué hacer ("Paga $3,200 antes del
    viernes para no generar intereses").
-6. **Mobile first, instalable.** PWA que se instala desde el navegador en Android/iPhone,
-   sin pagar tiendas de apps.
+6. **Mobile first, instalable.** App de Android (APK) que se instala sin pasar por la tienda;
+   en iPhone, primero como app web en la pantalla de inicio y después nativa (ver `docs/IOS.md`).
 7. **Costo $0.** Todo en planes gratuitos (ver §9).
 8. **Privacidad.** Nunca se guardan números completos de tarjeta, CVV ni contraseñas del banco.
    Solo los **últimos 4 dígitos**.
@@ -172,15 +172,15 @@ o lo toma de la foto del estado de cuenta.
 
 ```
 ┌────────────────────────────┐        ┌───────────────────────────────────────┐
-│  PWA  (Next.js + React)    │  HTTPS │  Supabase (plan gratuito)             │
-│  · Tailwind + shadcn/ui    │◄──────►│  · Auth (correo mágico / Google)      │
-│  · Recharts (gráficos)     │        │  · Postgres + Row Level Security      │
-│  · Instalable en teléfono  │        │  · Storage (fotos de tickets)         │
+│  App Expo (React Native)   │  HTTPS │  Supabase (plan gratuito)             │
+│  · Android: APK            │◄──────►│  · Auth (correo y contraseña)         │
+│  · iPhone: web → nativa    │        │  · Postgres + Row Level Security      │
+│  · Web: mismo código       │        │  · Storage (fotos de tickets)         │
 │  · Compresión de imágenes  │        │  · Edge Functions (push, OCR futuro)  │
-│    en el navegador         │        │  · pg_cron (alertas diarias)          │
+│    en el teléfono          │        │  · pg_cron (alertas diarias)          │
 └────────────────────────────┘        └───────────────────────────────────────┘
-   Hosting: Vercel Hobby o Cloudflare Pages (gratis)
-   CI / keep-alive: GitHub Actions (gratis)
+   APK: GitHub Actions (gratis) · Web/iPhone: Vercel o Cloudflare Pages (gratis)
+   iPhone nativo: EAS Build + TestFlight (requiere cuenta Apple Developer)
 ```
 
 - **Seguridad:** todas las tablas tienen RLS; un login solo ve los hogares donde está en
@@ -195,7 +195,7 @@ o lo toma de la foto del estado de cuenta.
 
 | Opción | Decisión | Motivo |
 |---|---|---|
-| PWA (Next.js) vs. app nativa (Expo) | **PWA primero** | $0, sin tiendas (Apple cobra US$99/año), un solo código. Expo queda como fase futura reutilizando el mismo backend. |
+| PWA (Next.js) vs. app nativa (Expo) | **Expo (React Native)** | Un solo código para Android (APK gratis compilado en GitHub Actions), iPhone y web. Acceso nativo a cámara y notificaciones. |
 | Supabase vs. Firebase | **Supabase** | Postgres + SQL para reportes financieros, RLS, plan gratis generoso, lo pediste. |
 | Hacer fork de un proyecto vs. empezar limpio | **Empezar limpio tomando patrones** | Ver §6: los proyectos maduros usan otra pila o licencia AGPL; los de Supabase son demasiado pequeños para basarse en ellos. |
 
@@ -229,9 +229,11 @@ Cada fase termina con algo **usable en el teléfono**.
 - [x] Generador de alertas (`0002_alerts.sql`).
 - [x] Workflow para que Supabase gratis no se pause.
 - [ ] Crear proyecto Supabase y aplicar migraciones.
-- [ ] Generar app Next.js, conectar Supabase Auth, desplegar en Vercel.
+- [x] App Expo con login, hogar, perfiles, tarjetas, registro rápido, resumen y fotos.
+- [x] Workflow que compila el APK de Android.
+- [ ] Configurar secrets y descargar el primer APK.
 
-### Fase 1 — MVP: registrar y ver (1–2 semanas) — **prioridad máxima**
+### Fase 1 — MVP: registrar y ver (1–2 semanas) — **prioridad máxima** · ✅ primera versión hecha
 - Login con enlace mágico o Google.
 - Crear hogar / unirse con código; personas y selector de perfil.
 - Alta de cuentas y tarjetas (débito, crédito, titular, adicional) con asistente.
@@ -264,7 +266,7 @@ Cada fase termina con algo **usable en el teléfono**.
 - División de gastos "quién le debe a quién" (estilo Spliit).
 - Exportar CSV / Excel; importar CSV del banco.
 - OCR de tickets (gratuito en el navegador con Tesseract.js).
-- App nativa con Expo usando el mismo Supabase.
+- App nativa de iPhone en TestFlight / App Store (ver `docs/IOS.md`).
 
 ---
 
@@ -285,6 +287,8 @@ Cada fase termina con algo **usable en el teléfono**.
 | Servicio | Plan | Límites relevantes |
 |---|---|---|
 | Supabase | Free | 2 proyectos, 500 MB BD, 1 GB Storage, 50k usuarios activos/mes |
-| Vercel | Hobby | Uso personal / no comercial |
+| Vercel | Hobby | Uso personal / no comercial (versión web para iPhone) |
+| Android | APK directo | $0 (Google Play cobra US$25 una sola vez, opcional) |
+| Apple | Developer Program | US$99/año, solo para la app nativa de iPhone (fase posterior) |
 | GitHub | Free | Repos privados + Actions (2,000 min/mes) |
 | Dominio | Opcional | Se usa `*.vercel.app` gratis |

@@ -312,7 +312,8 @@ end $$;
 
 -- Unirse con el código de invitación. Si p_member_id viene, el login se vincula a
 -- una persona existente (p.ej. "Juan" que antes usaba el correo de María);
--- si no, se crea una persona nueva con p_member_name.
+-- si viene p_member_name, se crea una persona nueva; si no viene ninguno, solo se
+-- da acceso y la app pregunta después "¿quién eres?".
 create function join_household(p_code text, p_member_name text default null, p_member_id uuid default null)
 returns uuid
 language plpgsql security definer set search_path = public as $$
@@ -330,10 +331,12 @@ begin
   if p_member_id is not null then
     select id into mid from members where id = p_member_id and household_id = hid;
     if mid is null then raise exception 'Esa persona no pertenece al hogar'; end if;
-  else
+  elsif nullif(trim(p_member_name), '') is not null then
     insert into members (household_id, display_name)
-      values (hid, coalesce(nullif(trim(p_member_name), ''), 'Nuevo miembro'))
+      values (hid, trim(p_member_name))
       returning id into mid;
+  else
+    return hid;
   end if;
 
   insert into member_users (member_id, user_id, household_id, is_default)

@@ -1,0 +1,151 @@
+import type { Session } from '@supabase/supabase-js';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+
+import { supabase } from './supabase';
+import type { Household, Member } from './types';
+
+interface AppState {
+  loading: boolean;
+  session: Session | null;
+  household: Household | null;
+  members: Member[];
+  /** Personas que este login puede representar (un correo compartido puede tener varias). */
+  myMemberIds: string[];
+  activeMember: Member | null;
+  setActiveMember: (id: string) => void;
+  /** Se incrementa cuando cambian datos; las pantallas lo usan para recargar. */
+  version: number;
+  refresh: () => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+const Ctx = createContext<AppState | null>(null);
+const ACTIVE_MEMBER_KEY = 'finanzas.activeMember';
+
+interface HouseholdState {
+  household: Household | null;
+  members: Member[];
+  myMemberIds: string[];
+  defaultMemberId: string | null;
+}
+
+const NO_HOUSEHOLD: HouseholdState = { household: null, members: [], myMemberIds: [], defaultMemberId: null };
+
+async function fetchHouseholdState(userId: string): Promise<HouseholdState> {
+  const { data: hh } = await supabase
+    .from('households')
+    .select('id, name, currency, invite_code')
+    .order('created_at')
+    .limit(1)
+    .maybeSingle();
+  if (!hh) return NO_HOUSEHOLD;
+  const [{ data: mem }, { data: links }] = await Promise.all([
+    supabase.from('members').select('*').eq('household_id', hh.id).order('created_at'),
+    supabase.from('member_users').select('member_id, is_default').eq('user_id', userId).eq('household_id', hh.id),
+  ]);
+  const myMemberIds = (links ?? []).map((l) => l.member_id as string);
+  return {
+    household: hh,
+    members: mem ?? [],
+    myMemberIds,
+    defaultMemberId: (links ?? []).find((l) => l.is_default)?.member_id ?? myMemberIds[0] ?? null,
+  };
+}
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [state, setState] = useState<HouseholdState>(NO_HOUSEHOLD);
+  /** Usuario para el que ya se cargó `state` (evita mostrar datos de otra sesión). */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [storedActive, setStoredActive] = useState<string | null>(() => localStorage.getItem(ACTIVE_MEMBER_KEY));
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const userId = session?.user.id ?? null;
+
+  const apply = useCallback((uid: string, next: HouseholdState) => {
+    setState(next);
+    setLoadedFor(uid);
+    setVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    fetchHouseholdState(userId).then((next) => alive && apply(userId, next));
+    return () => {
+      alive = false;
+    };
+  }, [userId, apply]);
+
+  const refresh = useCallback(async () => {
+    if (!userId) return;
+    apply(userId, await fetchHouseholdState(userId));
+  }, [userId, apply]);
+
+  const setActiveMember = useCallback((id: string) => {
+    localStorage.setItem(ACTIVE_MEMBER_KEY, id);
+    setStoredActive(id);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    localStorage.removeItem(ACTIVE_MEMBER_KEY);
+    setStoredActive(null);
+    await supabase.auth.signOut();
+  }, []);
+
+  const value = useMemo<AppState>(() => {
+    const current = userId && loadedFor === userId ? state : NO_HOUSEHOLD;
+    const activeId =
+      storedActive && current.myMemberIds.includes(storedActive) ? storedActive : current.defaultMemberId;
+    return {
+      loading: !authReady || (!!userId && loadedFor !== userId),
+      session,
+      household: current.household,
+      members: current.members,
+      myMemberIds: current.myMemberIds,
+      activeMember: current.members.find((m) => m.id === activeId) ?? null,
+      setActiveMember,
+      version,
+      refresh,
+      signOut,
+    };
+  }, [authReady, userId, loadedFor, state, storedActive, session, setActiveMember, version, refresh, signOut]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useApp(): AppState {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error('useApp debe usarse dentro de <AppProvider>');
+  return ctx;
+}
+
+/** Ejecuta `load` al montar y cada vez que el hogar se refresca. */
+export function useHouseholdData<T>(load: (householdId: string) => Promise<T>, initial: T): [T, boolean] {
+  const { household, version } = useApp();
+  const [data, setData] = useState<T>(initial);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const key = household ? `${household.id}:${version}` : null;
+  useEffect(() => {
+    if (!household || !key) return;
+    let alive = true;
+    load(household.id)
+      .then((d) => alive && setData(d))
+      .finally(() => alive && setLoadedKey(key));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return [data, loadedKey !== key];
+}
