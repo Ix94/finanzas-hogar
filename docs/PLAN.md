@@ -265,7 +265,7 @@ Cada fase termina con algo **usable en el teléfono**.
 - Presupuestos por categoría.
 - División de gastos "quién le debe a quién" (estilo Spliit).
 - Exportar CSV / Excel; importar CSV del banco.
-- OCR de tickets (gratuito en el navegador con Tesseract.js).
+- Lectura de facturas CFDI y tickets por artículo con IA: ver `docs/FACTURAS.md`.
 - App nativa de iPhone en TestFlight / App Store (ver `docs/IOS.md`).
 
 ---

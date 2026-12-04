@@ -8,7 +8,7 @@ endeudamiento y genera **alertas para no caer en mora**.
 100% gratis: **Supabase** (base de datos, login, fotos) + **Expo / React Native**
 (un solo código para Android, iPhone y web).
 
-📄 Plan completo: [`docs/PLAN.md`](docs/PLAN.md) · 🤖 [Android (APK)](docs/ANDROID.md) · 🍎 [iPhone](docs/IOS.md)
+📄 Plan completo: [`docs/PLAN.md`](docs/PLAN.md) · 🤖 [Android (APK)](docs/ANDROID.md) · 🍎 [iPhone](docs/IOS.md) · 🧾 [Facturas y tickets](docs/FACTURAS.md)
 
 ## Estado
 
@@ -19,6 +19,7 @@ endeudamiento y genera **alertas para no caer en mora**.
 | Saldos, deuda, % de uso, deuda rodada, duplicados | ✅ vistas SQL |
 | Alertas: vence pronto, vencido, uso alto, deuda rodada | ✅ `generate_alerts()` |
 | Bucket privado para fotos de tickets | ✅ |
+| Tickets y facturas por artículo (tablas, análisis, conciliación) | ✅ base de datos · ⏳ app e IA |
 | App móvil (Expo): login, hogar, perfiles, tarjetas, registro rápido, resumen, fotos | ✅ |
 | APK de Android compilado en GitHub Actions | ✅ workflow listo |
 | iPhone | 🟡 web en pantalla de inicio ya · nativa en Etapa 2 |
@@ -33,6 +34,7 @@ mobile/                             App Expo (React Native + TypeScript)
   lib/                              Supabase, sesión, formato, fotos
 supabase/migrations/0001_init.sql   Tablas, funciones, RLS, vistas, Storage
 supabase/migrations/0002_alerts.sql Alertas anti-mora
+supabase/migrations/0003_receipts.sql Tickets/facturas con detalle por artículo
 .github/workflows/                  APK de Android y keep-alive de Supabase
 ```
 
@@ -43,7 +45,7 @@ supabase/migrations/0002_alerts.sql Alertas anti-mora
 2. Guarda la contraseña de la base de datos en un lugar seguro.
 
 ### 2. Aplicar las migraciones
-Opción fácil: **SQL Editor** → pega y ejecuta `0001_init.sql`, luego `0002_alerts.sql`.
+Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql` y `0003_receipts.sql`.
 
 Opción CLI:
 ```bash
