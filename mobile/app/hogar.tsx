@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Alert, Share, Text, View } from 'react-native';
 
+import { SecurityCard } from '@/components/SecurityCard';
 import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
 import { CURRENCIES, currencyInfo } from '@/lib/currencies';
+import { founderId } from '@/lib/permissions';
 import { useApp } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 
@@ -124,7 +126,10 @@ export default function Hogar() {
             <Row key={m.id} style={{ paddingVertical: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
                 <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: m.color }} />
-                <Text style={{ color: C.text, fontSize: 15 }}>{m.display_name}</Text>
+                <Text style={{ color: C.text, fontSize: 15 }}>
+                  {m.display_name}
+                  {m.id === founderId(household, members) ? ' 👑' : ''}
+                </Text>
               </View>
               {isMine ? (
                 <Text onPress={() => unlink(m.id)} style={{ color: C.muted, fontSize: 13 }}>
@@ -138,10 +143,13 @@ export default function Hogar() {
             </Row>
           );
         })}
+        <Muted>👑 Administra el hogar: puede editar y borrar movimientos de todos. Los demás, solo los suyos.</Muted>
         <Label>Agregar persona (hijos, abuelos… no necesitan correo)</Label>
         <Input value={newName} onChangeText={setNewName} placeholder="Nombre" />
         <Button title="Agregar persona" onPress={addMember} loading={busy} variant="secondary" disabled={!newName.trim()} />
       </Card>
+
+      <SecurityCard />
 
       <Muted style={{ textAlign: 'center' }}>Sesión: {session?.user.email}</Muted>
       <Button title="Cerrar sesión" onPress={signOut} variant="secondary" />

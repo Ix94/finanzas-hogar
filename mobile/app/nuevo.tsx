@@ -5,7 +5,9 @@ import { Alert, Image, Text, TextInput, View } from 'react-native';
 import { CategoryEditor } from '@/components/categories';
 import { DateField } from '@/components/pickers';
 import { Button, C, Card, Chip, ChipRow, Label, Input, Loading, Muted, Row, Screen } from '@/components/ui';
+import { verifyIdentity } from '@/lib/biometric';
 import { confirmAction } from '@/lib/confirm';
+import { canModifyTx } from '@/lib/permissions';
 import { daysAgo, isoDate, money, parseAmount } from '@/lib/format';
 import { currencyInfo } from '@/lib/currencies';
 import { useApp, useHouseholdData } from '@/lib/session';
@@ -186,7 +188,7 @@ export default function NuevoMovimiento() {
   }
 
   async function save() {
-    if (!household || !method) return;
+    if (!household || !method || readOnly) return;
     if (amount <= 0) return Alert.alert('Monto', 'Escribe un monto mayor a cero.');
     if (DEST_KINDS[kind] && !dest) return Alert.alert('Destino', kind === 'card_payment' ? '¿Qué tarjeta estás pagando?' : '¿A qué cuenta va el dinero?');
 
@@ -259,8 +261,12 @@ export default function NuevoMovimiento() {
     }
   }
 
+  // En edición: solo la persona del movimiento o quien administra el hogar puede cambiarlo.
+  const readOnly = editing && !!original && !canModifyTx(original, activeMember, household, members);
+
   async function removeTx() {
-    if (!editId) return;
+    if (!editId || readOnly) return;
+    if (!(await verifyIdentity('Confirma para borrar el movimiento'))) return;
     const ok = await confirmAction(
       'Eliminar movimiento',
       `${money(amount, cur)}${feeTx ? ' y su comisión ligada' : ''}. Esta acción no se puede deshacer.`,
@@ -431,13 +437,21 @@ export default function NuevoMovimiento() {
           {!photo && existingReceipt ? <Muted>📎 Ya tiene un ticket guardado. Toma otra foto solo si quieres reemplazarlo.</Muted> : null}
         </Card>
 
-        <Button
-          title={`${editing ? 'Guardar cambios' : 'Guardar'} ${amount > 0 ? money(amount, cur) : ''}`}
-          onPress={save}
-          loading={saving}
-          disabled={!method || amount <= 0}
-        />
-        {editing ? <Button title="Eliminar movimiento" onPress={removeTx} variant="danger" /> : null}
+        {readOnly ? (
+          <Muted style={{ textAlign: 'center' }}>
+            Solo la persona de este movimiento o quien administra el hogar (👑) puede cambiarlo.
+          </Muted>
+        ) : (
+          <>
+            <Button
+              title={`${editing ? 'Guardar cambios' : 'Guardar'} ${amount > 0 ? money(amount, cur) : ''}`}
+              onPress={save}
+              loading={saving}
+              disabled={!method || amount <= 0}
+            />
+            {editing ? <Button title="Eliminar movimiento" onPress={removeTx} variant="danger" /> : null}
+          </>
+        )}
       </Screen>
   );
 }

@@ -41,6 +41,7 @@ supabase/migrations/0003_receipts.sql Tickets/facturas con detalle por artículo
 supabase/migrations/0004_assistant.sql Recordatorios, presupuestos, flujo mensual, tiempo real
 supabase/migrations/0005_grants.sql   Permisos explícitos de la API (proyectos nuevos)
 supabase/migrations/0006_tanda1.sql   Minutos en recordatorios y bancos del hogar
+supabase/migrations/0007_tanda2.sql   Fechas exactas de corte, administrador y permisos por persona
 .github/workflows/                  APK de Android y keep-alive de Supabase
 ```
 
@@ -51,7 +52,7 @@ supabase/migrations/0006_tanda1.sql   Minutos en recordatorios y bancos del hoga
 2. Guarda la contraseña de la base de datos en un lugar seguro.
 
 ### 2. Aplicar las migraciones
-Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql`, `0003_receipts.sql`, `0004_assistant.sql`, `0005_grants.sql` y `0006_tanda1.sql`.
+Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql`, `0003_receipts.sql`, `0004_assistant.sql`, `0005_grants.sql`, `0006_tanda1.sql` y `0007_tanda2.sql`.
 
 Opción CLI:
 ```bash

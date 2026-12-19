@@ -36,7 +36,7 @@ const NO_HOUSEHOLD: HouseholdState = { household: null, members: [], myMemberIds
 async function fetchHouseholdState(userId: string): Promise<HouseholdState> {
   const { data: hh } = await supabase
     .from('households')
-    .select('id, name, currency, invite_code')
+    .select('*')
     .order('created_at')
     .limit(1)
     .maybeSingle();

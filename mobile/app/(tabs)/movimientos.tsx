@@ -3,7 +3,9 @@ import { useMemo, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
 
 import { C, Card, Chip, ChipRow, Empty, Loading, Muted, Row, Screen } from '@/components/ui';
+import { verifyIdentity } from '@/lib/biometric';
 import { money, shortDate } from '@/lib/format';
+import { canModifyTx } from '@/lib/permissions';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { receiptUrl } from '@/lib/upload';
@@ -31,7 +33,7 @@ const ICON: Record<string, string> = {
 };
 
 export default function Movimientos() {
-  const { household, members, refresh } = useApp();
+  const { household, members, activeMember, refresh } = useApp();
   const [d, loading] = useHouseholdData(load, { txs: [], accounts: [], cards: [], categories: [] } as Data);
   const [memberFilter, setMemberFilter] = useState<string | null>(null);
   const [accountFilter, setAccountFilter] = useState<string | null>(null);
@@ -50,8 +52,26 @@ export default function Movimientos() {
   const groups = new Map<string, Transaction[]>();
   for (const t of filtered) groups.set(t.occurred_on, [...(groups.get(t.occurred_on) ?? []), t]);
 
-  function remove(t: Transaction) {
+  /** Explica por qué no se puede tocar un movimiento ajeno. */
+  function denied(t: Transaction): boolean {
+    if (canModifyTx(t, activeMember, household, members)) return false;
+    const owner = t.member_id ? mem.get(t.member_id)?.display_name : null;
+    Alert.alert('Solo lectura', `Este movimiento es de ${owner ?? 'otra persona'}. Solo esa persona o quien administra el hogar (👑) puede cambiarlo.`);
+    return true;
+  }
+
+  async function edit(t: Transaction) {
+    if (denied(t)) return;
+    if (!(await verifyIdentity('Confirma para editar el movimiento'))) return;
+    router.push({ pathname: '/nuevo', params: { id: t.id } });
+  }
+
+  async function remove(t: Transaction) {
+    if (denied(t)) return;
+    if (!(await verifyIdentity('Confirma para borrar el movimiento'))) return;
     const go = async () => {
+      // La comisión ligada se borra junto con el movimiento.
+      await supabase.from('transactions').delete().eq('related_tx_id', t.id);
       const { error } = await supabase.from('transactions').delete().eq('id', t.id);
       if (error) Alert.alert('Error', error.message);
       else refresh();
@@ -107,7 +127,7 @@ export default function Movimientos() {
                 key={t.id}
                 accessibilityRole="button"
                 accessibilityHint="Abre el movimiento para editarlo"
-                onPress={() => router.push({ pathname: '/nuevo', params: { id: t.id } })}
+                onPress={() => edit(t)}
                 onLongPress={() => remove(t)}
                 style={{ paddingVertical: 6 }}>
                 <Row>

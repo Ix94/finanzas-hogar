@@ -15,6 +15,8 @@ export interface Household {
   name: string;
   currency: string;
   invite_code: string;
+  /** Persona que creó el hogar (migración 0007). Puede editar todo. */
+  founder_member_id?: string | null;
 }
 
 export interface Member {

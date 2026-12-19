@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 
+import { StatementDates } from '@/components/StatementDates';
 import { Button, Card, Chip, ChipRow, Input, Label, Loading, Muted, Row, Screen } from '@/components/ui';
 import { bankSuggestions, mergeBanks } from '@/lib/banks';
 import { confirmAction } from '@/lib/confirm';
@@ -260,6 +261,17 @@ export default function CuentaForm() {
           <Input value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="Ej. 54" />
         </Card>
       ) : null}
+
+      {isCredit && editing && household && id ? (
+        <StatementDates
+          householdId={household.id}
+          accountId={id}
+          statementDay={Number(cutDay) || null}
+          dueDays={Number(dueDays) || null}
+          currency={household.currency}
+        />
+      ) : null}
+      {isCredit && !editing ? <Muted>Después de guardarla podrás capturar fechas exactas de corte y pago de cada mes.</Muted> : null}
 
       {hasCard && !editing ? (
         <Card>

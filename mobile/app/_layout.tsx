@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
+import { BiometricGate } from '@/components/BiometricGate';
 import { KeyboardRoot } from '@/components/keyboard';
 import { C, Loading } from '@/components/ui';
 import { AppProvider, useApp } from '@/lib/session';
@@ -20,9 +21,11 @@ export default function RootLayout() {
       <KeyboardRoot>
       <StatusBar style="dark" />
       {isConfigured ? (
-        <AppProvider>
-          <Navigator />
-        </AppProvider>
+        <BiometricGate>
+          <AppProvider>
+            <Navigator />
+          </AppProvider>
+        </BiometricGate>
       ) : (
         <NotConfigured />
       )}
