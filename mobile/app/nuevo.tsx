@@ -4,6 +4,7 @@ import { Alert, Image, KeyboardAvoidingView, Platform, Text, TextInput, View } f
 
 import { Button, C, Card, Chip, ChipRow, Label, Input, Loading, Muted, Row, Screen } from '@/components/ui';
 import { daysAgo, isoDate, money, parseAmount } from '@/lib/format';
+import { currencyInfo } from '@/lib/currencies';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { pickImage, uploadReceipt } from '@/lib/upload';
@@ -229,7 +230,7 @@ export default function NuevoMovimiento() {
         <Card>
           <Label>Monto</Label>
           <Row>
-            <Text style={{ fontSize: 34, color: C.muted }}>$</Text>
+            <Text style={{ fontSize: 34, color: C.muted }}>{currencyInfo(cur).symbol}</Text>
             <TextInput
               value={amountText}
               onChangeText={setAmountText}

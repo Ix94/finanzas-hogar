@@ -2,16 +2,15 @@ import { useState } from 'react';
 import { Alert } from 'react-native';
 
 import { Button, Card, ChipRow, Chip, H2, Input, Label, Muted, Screen } from '@/components/ui';
+import { CURRENCIES, guessCurrency } from '@/lib/currencies';
 import { useApp } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
-
-const CURRENCIES = ['MXN', 'USD', 'COP', 'PEN', 'CLP', 'ARS', 'GTQ', 'EUR'];
 
 export default function Onboarding() {
   const { refresh, signOut, session } = useApp();
   const [houseName, setHouseName] = useState('');
   const [myName, setMyName] = useState('');
-  const [currency, setCurrency] = useState('MXN');
+  const [currency, setCurrency] = useState(guessCurrency);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState<'create' | 'join' | null>(null);
 
@@ -58,7 +57,12 @@ export default function Onboarding() {
         <Label>Moneda</Label>
         <ChipRow>
           {CURRENCIES.map((c) => (
-            <Chip key={c} label={c} selected={c === currency} onPress={() => setCurrency(c)} />
+            <Chip
+              key={c.code}
+              label={c.flag + ' ' + c.code + ' · ' + c.name}
+              selected={c.code === currency}
+              onPress={() => setCurrency(c.code)}
+            />
           ))}
         </ChipRow>
         <Button title="Crear hogar" onPress={create} loading={busy === 'create'} />

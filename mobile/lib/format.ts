@@ -1,9 +1,12 @@
+import { currencyInfo } from './currencies';
+
 export function money(value: number | string | null | undefined, currency = 'MXN'): string {
   const n = Number(value ?? 0);
+  const info = currencyInfo(currency);
   try {
-    return new Intl.NumberFormat('es-MX', { style: 'currency', currency }).format(n);
+    return new Intl.NumberFormat(info.locale, { style: 'currency', currency }).format(n);
   } catch {
-    return `$${n.toFixed(2)}`;
+    return info.symbol + ' ' + n.toFixed(2);
   }
 }
 

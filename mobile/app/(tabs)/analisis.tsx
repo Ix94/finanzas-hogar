@@ -3,6 +3,7 @@ import { Alert, Text, View } from 'react-native';
 
 import { DataTable, GroupedBarChart } from '@/components/charts';
 import { Button, C, Card, Chip, ChipRow, Empty, H2, Input, Label, Loading, Muted, ProgressBar, Row, Screen } from '@/components/ui';
+import { currencyInfo } from '@/lib/currencies';
 import { isoDate, money, parseAmount } from '@/lib/format';
 import { estimateMinPayment, healthScore, simulatePayoff, type HealthLevel } from '@/lib/plan';
 import { useApp, useHouseholdData } from '@/lib/session';
@@ -152,7 +153,7 @@ export default function Analisis() {
       <Card>
         <H2>Entradas vs. salidas (6 meses)</H2>
         <Muted>Salidas = gastos + intereses y comisiones. Toca un mes para ver sus valores.</Muted>
-        <GroupedBarChart data={months.map((m) => ({ label: m.label, values: [m.income, m.spending] }))} seriesNames={['Entradas', 'Salidas']} format={fmt} />
+        <GroupedBarChart data={months.map((m) => ({ label: m.label, values: [m.income, m.spending] }))} seriesNames={['Entradas', 'Salidas']} format={fmt} symbol={currencyInfo(cur).symbol} />
         <DataTable
           columns={['Mes', 'Entradas', 'Salidas', 'Balance']}
           rows={months.map((m) => ({
@@ -340,9 +341,9 @@ function DebtPlan({
         </>
       )}
       {inputs.some((x) => x.assumedRate) ? (
-        <Muted>Se asumió 60 % anual en tarjetas sin tasa capturada. Mínimo estimado: 5 % del saldo (mín. $200).</Muted>
+        <Muted>Se asumió 60 % anual en tarjetas sin tasa capturada. Mínimo estimado: 5 % del saldo (mín. {fmt(200)}).</Muted>
       ) : (
-        <Muted>Mínimo estimado: 5 % del saldo (mín. $200). Simulación, no asesoría financiera profesional.</Muted>
+        <Muted>Mínimo estimado: 5 % del saldo (mín. {fmt(200)}). Simulación, no asesoría financiera profesional.</Muted>
       )}
     </Card>
   );

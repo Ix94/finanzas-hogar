@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Share, Text, View } from 'react-native';
 
 import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
+import { CURRENCIES, currencyInfo } from '@/lib/currencies';
 import { useApp } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 
@@ -11,6 +12,8 @@ export default function Hogar() {
   const { household, members, myMemberIds, activeMember, setActiveMember, refresh, signOut, session } = useApp();
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showCurrencies, setShowCurrencies] = useState(false);
+  const cur = currencyInfo(household?.currency);
 
   async function share() {
     if (!household) return;
@@ -33,6 +36,29 @@ export default function Hogar() {
     refresh();
   }
 
+  function changeCurrency(code: string) {
+    if (!household || code === household.currency) return setShowCurrencies(false);
+    const c = currencyInfo(code);
+    Alert.alert(
+      '¿Cambiar a ' + c.name + ' (' + c.code + ')?',
+      'Cambia cómo se muestran los montos en todo el hogar. No convierte cantidades ya registradas.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Cambiar',
+          onPress: async () => {
+            const { data, error } = await supabase.from('households').update({ currency: code }).eq('id', household.id).select('id');
+            if (error) return Alert.alert('Error', error.message);
+            if (!data?.length) return Alert.alert('Sin permiso', 'Solo quien creó el hogar puede cambiar la moneda.');
+            await supabase.from('accounts').update({ currency: code }).eq('household_id', household.id);
+            setShowCurrencies(false);
+            refresh();
+          },
+        },
+      ],
+    );
+  }
+
   async function linkToMe(id: string) {
     const { error } = await supabase.rpc('link_member_to_me', { p_member_id: id });
     if (error) Alert.alert('Error', error.message);
@@ -52,7 +78,24 @@ export default function Hogar() {
     <Screen onRefresh={refresh} edges={['bottom']}>
       <Card>
         <H2>{household?.name}</H2>
-        <Muted>Moneda: {household?.currency}</Muted>
+        <Row>
+          <Muted>
+            Moneda: {cur.flag} {cur.name} ({cur.code})
+          </Muted>
+          <Chip label={showCurrencies ? 'Cerrar' : 'Cambiar'} onPress={() => setShowCurrencies(!showCurrencies)} />
+        </Row>
+        {showCurrencies ? (
+          <ChipRow>
+            {CURRENCIES.map((c) => (
+              <Chip
+                key={c.code}
+                label={c.flag + ' ' + c.code + ' · ' + c.name}
+                selected={c.code === household?.currency}
+                onPress={() => changeCurrency(c.code)}
+              />
+            ))}
+          </ChipRow>
+        ) : null}
         <Label>Código de invitación</Label>
         <Row>
           <Text selectable style={{ fontSize: 28, fontWeight: '800', letterSpacing: 4, color: C.primary }}>

@@ -22,10 +22,10 @@ function niceMax(v: number): number {
   return 10 * exp;
 }
 
-function shortMoney(v: number): string {
-  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(v % 1_000_000 ? 1 : 0)}M`;
-  if (v >= 1000) return `$${Math.round(v / 1000)}k`;
-  return `$${Math.round(v)}`;
+function shortMoney(v: number, symbol: string): string {
+  if (v >= 1_000_000) return symbol + (v / 1_000_000).toFixed(v % 1_000_000 ? 1 : 0) + 'M';
+  if (v >= 1000) return symbol + Math.round(v / 1000) + 'k';
+  return symbol + Math.round(v);
 }
 
 /** Barra con esquinas superiores redondeadas (4px) anclada a la línea base. */
@@ -44,11 +44,13 @@ export function GroupedBarChart({
   data,
   seriesNames,
   format,
+  symbol = '$',
   height = 180,
 }: {
   data: GroupedDatum[];
   seriesNames: [string, string];
   format: (n: number) => string;
+  symbol?: string;
   height?: number;
 }) {
   const [width, setWidth] = useState(0);
@@ -87,7 +89,7 @@ export function GroupedBarChart({
             ))}
             {ticks.map((t) => (
               <SvgText key={`l${t}`} x={axisW - 6} y={y(t) + 4} fontSize={11} fill={AXIS_TEXT} textAnchor="end">
-                {shortMoney(t)}
+                {shortMoney(t, symbol)}
               </SvgText>
             ))}
             {data.map((d, i) => {
