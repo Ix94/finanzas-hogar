@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { planNotifications, nextOccurrences, simulatePayoff, healthScore, DEFAULT_PREFS, estimateMinPayment } from './plan.ts';
+import { planNotifications, nextOccurrences, simulatePayoff, healthScore, DEFAULT_PREFS, estimateMinPayment, pendingLabel } from './plan.ts';
 const money = (n: number) => `$${n.toFixed(2)}`;
 const now = new Date(2026, 11, 4, 10, 0); // 4 dic 2026 10:00
 const r31 = { id: 'r', title: 'Renta', amount: 8000, repeat: 'monthly' as const, day_of_month: 31, due_date: null, remind_days_before: [1, 0], remind_hour: 9, is_alarm: true, active: true };
@@ -40,4 +40,15 @@ console.log('OK todas las pruebas');
   assert.equal(plan[0].date.getHours(), 7);
   assert.equal(plan[0].date.getMinutes(), 45);
   console.log('OK minutos en recordatorios');
+}
+
+// Pago pendiente por moneda (tarjeta bimoneda, migración 0008)
+{
+  const m = (n: number, c?: string) => `${c === 'USD' ? '$' : 'L'} ${n.toFixed(2)}`;
+  const p = { account_id: 'v', name: 'BAC', due_date: '2026-12-21', required_payment: 6750, paid_since_cut: 2250, days_left: 2,
+    currency: 'HNL', foreign_currency: 'USD', required_main: 3000, required_foreign: 150, paid_main: 1000, paid_foreign: 50 };
+  assert.equal(pendingLabel(p, m), 'L 2000.00 y $ 100.00');
+  assert.equal(pendingLabel({ ...p, paid_foreign: 150 }, m), 'L 2000.00');
+  assert.equal(pendingLabel({ ...p, required_main: null }, m), 'L 4500.00');
+  console.log('OK pendiente por moneda');
 }

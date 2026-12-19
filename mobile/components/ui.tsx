@@ -136,12 +136,16 @@ export function ChipRow({ children }: { children: ReactNode }) {
   return <View style={s.chipRow}>{children}</View>;
 }
 
-export function ProgressBar({ pct, color, mark30 = true }: { pct: number; color: string; mark30?: boolean }) {
+export function ProgressBar({ pct, color, mark30 = true, markAt }: { pct: number; color: string; mark30?: boolean; markAt?: number }) {
   const width = `${Math.max(0, Math.min(100, pct))}%` as const;
   return (
     <View style={s.barTrack}>
       <View style={[s.barFill, { width, backgroundColor: color }]} />
-      {mark30 ? <View style={s.barMark} /> : null}
+      {markAt != null ? (
+        <View style={[s.barMark, { left: `${Math.max(0, Math.min(100, markAt))}%` as const, backgroundColor: C.text }]} />
+      ) : mark30 ? (
+        <View style={s.barMark} />
+      ) : null}
     </View>
   );
 }

@@ -79,7 +79,7 @@ export default function Movimientos() {
     if (Platform.OS === 'web') {
       if (confirm('¿Eliminar este movimiento?')) go();
     } else {
-      Alert.alert('Eliminar movimiento', `${TX_KIND_LABEL[t.kind]} por ${money(t.amount, cur)}`, [
+      Alert.alert('Eliminar movimiento', `${TX_KIND_LABEL[t.kind]} por ${money(t.amount, t.currency ?? cur)}`, [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Eliminar', style: 'destructive', onPress: go },
       ]);
@@ -142,6 +142,12 @@ export default function Movimientos() {
                       {who ? ` · ${who}` : ''}
                       {t.installments > 1 ? ` · ${t.installments} meses` : ''}
                     </Muted>
+                    {[a, to].some((x) => x?.opening_date && t.occurred_on < x.opening_date) ? (
+                      <Text style={{ color: C.warning, fontSize: 12 }}>
+                        ⚠️ Anterior al saldo inicial de {[a, to].filter((x) => x?.opening_date && t.occurred_on < x.opening_date).map((x) => x!.name).join(' y ')}: no cambia
+                        ese saldo. Toca para editar y elegir “Que sí cuente”.
+                      </Text>
+                    ) : null}
                     {rollover ? <Text style={{ color: C.warning, fontSize: 12 }}>Pagada con otra tarjeta de crédito: la deuda solo cambió de banco</Text> : null}
                     {t.receipt_path ? (
                       <Text style={{ color: C.primary, fontSize: 13 }} onPress={() => openReceipt(t.receipt_path!)}>
@@ -149,10 +155,14 @@ export default function Movimientos() {
                       </Text>
                     ) : null}
                   </View>
-                  <Text style={{ fontWeight: '700', color: positive ? C.ok : neutral ? C.muted : C.text }}>
-                    {positive ? '+' : neutral ? '' : '−'}
-                    {money(t.amount, cur)}
-                  </Text>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={{ fontWeight: '700', color: positive ? C.ok : neutral ? C.muted : C.text }}>
+                      {positive ? '+' : neutral ? '' : '−'}
+                      {money(t.amount, t.currency ?? cur)}
+                    </Text>
+                    {t.currency && t.currency !== cur && t.amount_base != null ? <Muted>≈ {money(t.amount_base, cur)}</Muted> : null}
+                    {t.to_currency && t.to_amount != null ? <Muted>→ {money(t.to_amount, t.to_currency)}</Muted> : null}
+                  </View>
                 </Row>
               </Pressable>
             );

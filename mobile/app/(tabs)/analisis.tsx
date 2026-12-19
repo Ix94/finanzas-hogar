@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 
@@ -229,7 +230,12 @@ function Budgets({ data, fmt, onSaved, householdId }: { data: Data; fmt: (n: num
 
   return (
     <Card>
-      <H2>Presupuestos del mes</H2>
+      <Row>
+        <H2>Presupuestos del mes</H2>
+        <Text onPress={() => router.push('/presupuestos')} style={{ color: C.primary, fontWeight: '600' }}>
+          Editar todos ›
+        </Text>
+      </Row>
       {data.budgets.length === 0 ? <Muted>Pon un tope mensual a las categorías que más se salen de control.</Muted> : null}
       {data.budgets.map((b) => {
         const pct = Number(b.pct);

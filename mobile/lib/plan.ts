@@ -8,6 +8,34 @@ export interface PaymentLike {
   required_payment: number;
   paid_since_cut: number;
   days_left: number;
+  // Tarjetas bimoneda (migración 0008): pago por moneda.
+  currency?: string | null;
+  foreign_currency?: string | null;
+  required_main?: number | null;
+  required_foreign?: number | null;
+  paid_main?: number | null;
+  paid_foreign?: number | null;
+}
+
+/** Lo que falta pagar en cada moneda. Sin datos por moneda, usa el total. */
+export function pendingByCurrency(p: PaymentLike): { amount: number; currency: string | null }[] {
+  if (p.required_main == null) {
+    const n = Number(p.required_payment) - Number(p.paid_since_cut);
+    return n > 0 ? [{ amount: n, currency: null }] : [];
+  }
+  const out: { amount: number; currency: string | null }[] = [];
+  const main = Number(p.required_main) - Number(p.paid_main ?? 0);
+  if (main > 0.005) out.push({ amount: main, currency: p.currency ?? null });
+  const foreign = Number(p.required_foreign ?? 0) - Number(p.paid_foreign ?? 0);
+  if (p.foreign_currency && foreign > 0.005) out.push({ amount: foreign, currency: p.foreign_currency });
+  return out;
+}
+
+/** "L 2,000.00 y $ 100.00" */
+export function pendingLabel(p: PaymentLike, money: Money): string {
+  return pendingByCurrency(p)
+    .map((x) => money(x.amount, x.currency ?? undefined))
+    .join(' y ');
 }
 
 export interface ReminderLike {
@@ -42,7 +70,7 @@ export interface PlannedNotification {
   url: string;
 }
 
-type Money = (n: number) => string;
+type Money = (n: number, currency?: string) => string;
 
 /** "2026-12-06" + hora -> fecha local. */
 export function atLocal(iso: string, hour: number, minute = 0): Date {
@@ -101,15 +129,15 @@ export function planNotifications(
 
   if (prefs.cardReminders) {
     for (const p of payments) {
-      const pending = Number(p.required_payment) - Number(p.paid_since_cut);
-      if (pending <= 0) continue;
+      if (pendingByCurrency(p).length === 0) continue;
+      const pending = pendingLabel(p, money);
       if (p.days_left < 0) {
         const tomorrow = addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), 1);
         tomorrow.setHours(9);
         out.push({
           key: `overdue:${p.account_id}`,
           title: `⚠️ ${p.name}: pago vencido`,
-          body: `Faltan ${money(pending)}. Paga hoy para evitar intereses moratorios y reportes en buró.`,
+          body: `Faltan ${pending}. Paga hoy para evitar intereses moratorios y reportes en buró.`,
           date: tomorrow,
           alarm: true,
           url: '/',
@@ -122,7 +150,7 @@ export function planNotifications(
         out.push({
           key: `due:${p.account_id}:${d}`,
           title: `💳 ${p.name} vence ${whenText(d)}`,
-          body: `Paga ${money(pending)} para no generar intereses.`,
+          body: `Paga ${pending} para no generar intereses.`,
           date,
           alarm: d <= 1,
           url: '/',

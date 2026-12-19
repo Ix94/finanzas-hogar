@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Share, Text, View } from 'react-native';
 
+import { FxCard } from '@/components/FxCard';
 import { SecurityCard } from '@/components/SecurityCard';
 import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
 import { CURRENCIES, currencyInfo } from '@/lib/currencies';
@@ -43,7 +44,7 @@ export default function Hogar() {
     const c = currencyInfo(code);
     Alert.alert(
       '¿Cambiar a ' + c.name + ' (' + c.code + ')?',
-      'Cambia cómo se muestran los montos en todo el hogar. No convierte cantidades ya registradas.',
+      'Cambia la moneda principal del hogar. No convierte cantidades ya registradas: los movimientos y cuentas en ' + household.currency + ' pasan a ' + code + '.',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -52,7 +53,9 @@ export default function Hogar() {
             const { data, error } = await supabase.from('households').update({ currency: code }).eq('id', household.id).select('id');
             if (error) return Alert.alert('Error', error.message);
             if (!data?.length) return Alert.alert('Sin permiso', 'Solo quien creó el hogar puede cambiar la moneda.');
-            await supabase.from('accounts').update({ currency: code }).eq('household_id', household.id);
+            const old = household.currency;
+            await supabase.from('accounts').update({ currency: code }).eq('household_id', household.id).eq('currency', old);
+            await supabase.from('transactions').update({ currency: code }).eq('household_id', household.id).eq('currency', old);
             setShowCurrencies(false);
             refresh();
           },
@@ -148,6 +151,8 @@ export default function Hogar() {
         <Input value={newName} onChangeText={setNewName} placeholder="Nombre" />
         <Button title="Agregar persona" onPress={addMember} loading={busy} variant="secondary" disabled={!newName.trim()} />
       </Card>
+
+      {household ? <FxCard householdId={household.id} base={household.currency} /> : null}
 
       <SecurityCard />
 

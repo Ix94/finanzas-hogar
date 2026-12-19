@@ -35,11 +35,20 @@ export interface Account {
   bank: string | null;
   owner_member_id: string | null;
   opening_balance: number;
+  /** Día al que corresponde el saldo inicial. Los movimientos anteriores se toman como ya incluidos. */
+  opening_date?: string;
   credit_limit: number | null;
   statement_day: number | null;
   payment_due_days: number | null;
   annual_interest_rate: number | null;
   archived: boolean;
+  /** Moneda principal de la cuenta (la del hogar, o p. ej. USD para una cuenta en dólares). */
+  currency?: string;
+  /** Segunda moneda de una tarjeta bimoneda (p. ej. USD). */
+  foreign_currency?: string | null;
+  opening_balance_foreign?: number;
+  /** Moneda del límite de crédito; null = la principal. */
+  credit_limit_currency?: string | null;
 }
 
 export interface Card {
@@ -76,6 +85,12 @@ export interface Transaction {
   receipt_path: string | null;
   is_shared?: boolean;
   created_at: string;
+  currency?: string;
+  /** Moneda del hogar por 1 unidad de `currency` (solo si es extranjera). */
+  fx_rate?: number | null;
+  to_currency?: string | null;
+  to_amount?: number | null;
+  amount_base?: number;
 }
 
 export interface AccountBalance {
@@ -85,6 +100,12 @@ export interface AccountBalance {
   bank: string | null;
   balance: number;
   credit_limit: number | null;
+  currency?: string;
+  foreign_currency?: string | null;
+  balance_main?: number;
+  balance_foreign?: number;
+  credit_limit_native?: number | null;
+  credit_limit_currency?: string | null;
 }
 
 export interface DebtOverview {
@@ -100,6 +121,13 @@ export interface DebtOverview {
   due_date: string | null;
   next_cut: string | null;
   additional_cards: number;
+  currency?: string;
+  foreign_currency?: string | null;
+  debt_main?: number;
+  debt_foreign?: number;
+  credit_limit_native?: number | null;
+  credit_limit_currency?: string | null;
+  available_native?: number | null;
 }
 
 export interface PaymentStatus {
@@ -109,6 +137,12 @@ export interface PaymentStatus {
   required_payment: number;
   paid_since_cut: number;
   days_left: number;
+  currency?: string;
+  foreign_currency?: string | null;
+  required_main?: number | null;
+  required_foreign?: number | null;
+  paid_main?: number | null;
+  paid_foreign?: number | null;
 }
 
 export interface Alert {

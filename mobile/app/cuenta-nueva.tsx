@@ -2,11 +2,13 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 
+import { DateField } from '@/components/pickers';
 import { StatementDates } from '@/components/StatementDates';
 import { Button, Card, Chip, ChipRow, Input, Label, Loading, Muted, Row, Screen } from '@/components/ui';
 import { bankSuggestions, mergeBanks } from '@/lib/banks';
 import { confirmAction } from '@/lib/confirm';
-import { parseAmount } from '@/lib/format';
+import { currencyInfo } from '@/lib/currencies';
+import { isoDate, longDate, parseAmount } from '@/lib/format';
 import { useApp } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { ACCOUNT_KIND_LABEL, type Account, type AccountKind } from '@/lib/types';
@@ -24,12 +26,19 @@ export default function CuentaForm() {
   const [bank, setBank] = useState<string | null>(null);
   const [owner, setOwner] = useState<string | null>(activeMember?.id ?? null);
   const [balance, setBalance] = useState('');
+  const [openingDate, setOpeningDate] = useState(isoDate());
   const [limit, setLimit] = useState('');
   const [cutDay, setCutDay] = useState('');
   const [dueDays, setDueDays] = useState('20');
   const [rate, setRate] = useState('');
   const [last4, setLast4] = useState('');
   const [saving, setSaving] = useState(false);
+  // Monedas (migración 0008)
+  const [currency, setCurrency] = useState<string | null>(null); // null = la del hogar
+  const [dual, setDual] = useState(false); // tarjeta bimoneda
+  const [foreignBalance, setForeignBalance] = useState('');
+  const [limitInForeign, setLimitInForeign] = useState(false);
+  const [hasMovements, setHasMovements] = useState(false);
 
   // Bancos guardados del hogar
   const [savedBanks, setSavedBanks] = useState<{ id: string; name: string }[]>([]);
@@ -40,6 +49,10 @@ export default function CuentaForm() {
   const isCredit = kind === 'credit';
   const hasCard = kind === 'credit' || kind === 'debit';
   const householdId = household?.id;
+  const base = household?.currency ?? 'HNL';
+  const foreign = base === 'USD' ? 'EUR' : 'USD';
+  const mainCur = currency ?? base;
+  const sym = (c: string) => currencyInfo(c).symbol;
 
   useEffect(() => {
     if (!householdId) return;
@@ -66,13 +79,23 @@ export default function CuentaForm() {
           setBank(a.bank);
           setOwner(a.owner_member_id);
           setBalance(String(a.opening_balance ?? ''));
+          if (a.opening_date) setOpeningDate(a.opening_date);
           setLimit(a.credit_limit != null ? String(a.credit_limit) : '');
           setCutDay(a.statement_day != null ? String(a.statement_day) : '');
           setDueDays(a.payment_due_days != null ? String(a.payment_due_days) : '20');
           setRate(a.annual_interest_rate != null ? String(a.annual_interest_rate) : '');
+          setCurrency(a.currency ?? null);
+          setDual(!!a.foreign_currency);
+          setForeignBalance(a.opening_balance_foreign ? String(a.opening_balance_foreign) : '');
+          setLimitInForeign(!!a.credit_limit_currency && a.credit_limit_currency !== a.currency);
         }
         setLoaded(true);
       });
+    supabase
+      .from('transactions')
+      .select('id', { count: 'exact', head: true })
+      .or(`account_id.eq.${id},to_account_id.eq.${id}`)
+      .then(({ count }) => setHasMovements((count ?? 0) > 0));
   }, [id]);
 
   // El banco actual de la cuenta siempre aparece, aunque no esté en la lista guardada.
@@ -117,12 +140,18 @@ export default function CuentaForm() {
     setSaving(true);
     try {
       if (bank) await rememberBank(bank);
+      const isDual = isCredit && dual && mainCur === base;
       const row = {
         kind,
+        currency: mainCur,
+        foreign_currency: isDual ? foreign : null,
+        opening_balance_foreign: isDual ? parseAmount(foreignBalance) : 0,
+        credit_limit_currency: isCredit ? (isDual && limitInForeign ? foreign : mainCur) : null,
         name: finalName,
         bank: bank || null,
         owner_member_id: owner,
         opening_balance: parseAmount(balance),
+        opening_date: openingDate,
         credit_limit: isCredit ? parseAmount(limit) : null,
         statement_day: isCredit ? day : null,
         payment_due_days: isCredit ? Number(dueDays) || 20 : null,
@@ -134,7 +163,7 @@ export default function CuentaForm() {
       } else {
         const { data: acc, error } = await supabase
           .from('accounts')
-          .insert({ ...row, household_id: household.id, currency: household.currency })
+          .insert({ ...row, household_id: household.id })
           .select('id')
           .single();
         if (error) throw error;
@@ -229,6 +258,29 @@ export default function CuentaForm() {
             <Muted>Los bancos que uses o agregues quedan guardados para todo el hogar.</Muted>
           </>
         ) : null}
+        <Label>Moneda {isCredit ? 'principal' : 'de la cuenta'}</Label>
+        <ChipRow>
+          {[base, foreign].map((c) => (
+            <Chip
+              key={c}
+              label={`${currencyInfo(c).flag} ${c}`}
+              selected={mainCur === c}
+              onPress={() => (editing && hasMovements ? Alert.alert('Moneda', 'La cuenta ya tiene movimientos; su moneda no se puede cambiar. Crea otra cuenta para la otra moneda.') : setCurrency(c))}
+            />
+          ))}
+        </ChipRow>
+        {isCredit && mainCur === base ? (
+          <>
+            <ChipRow>
+              <Chip label={dual ? `✓ También cobra en ${foreign} (bimoneda)` : `＋ También cobra en ${foreign} (bimoneda)`} selected={dual} onPress={() => setDual(!dual)} />
+            </ChipRow>
+            <Muted>
+              {dual
+                ? `Las compras en ${sym(base)} se cobran en ${sym(base)} y las compras en ${foreign} se cobran en ${foreign}. Verás dos saldos y el pago por separado.`
+                : 'Actívalo si tu estado de cuenta trae saldo en lempiras y en dólares.'}
+            </Muted>
+          </>
+        ) : null}
         <Label>Nombre</Label>
         <Input value={name} onChangeText={setName} placeholder={isCredit ? 'BAC Visa' : kind === 'cash' ? 'Cartera' : 'Cuenta de ahorro'} />
         <Label>Titular (dueño de la {isCredit ? 'línea de crédito' : 'cuenta'})</Label>
@@ -240,13 +292,36 @@ export default function CuentaForm() {
         <Label>
           {editing ? (isCredit || kind === 'loan' ? 'Deuda al registrarla' : 'Saldo al registrarla') : isCredit || kind === 'loan' ? 'Deuda actual' : 'Saldo actual'}
         </Label>
-        <Input value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder="0.00" />
-        {editing ? <Muted>Es el punto de partida. Los movimientos registrados se suman o restan a partir de aquí.</Muted> : null}
+        <Row>
+          <Muted>{sym(mainCur)}</Muted>
+          <Input style={{ flex: 1, minWidth: 0 }} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder="0.00" />
+        </Row>
+        {isCredit && dual && mainCur === base ? (
+          <Row>
+            <Muted>{sym(foreign)}</Muted>
+            <Input style={{ flex: 1, minWidth: 0 }} value={foreignBalance} onChangeText={setForeignBalance} keyboardType="decimal-pad" placeholder={`Deuda en ${foreign}`} />
+          </Row>
+        ) : null}
+        <Label>{isCredit || kind === 'loan' ? 'Deuda' : 'Saldo'} al día</Label>
+        <DateField value={openingDate} onChange={setOpeningDate} />
+        <Muted>
+          Es el punto de partida: cuentan los movimientos desde el {longDate(openingDate)}. Los de días anteriores se toman como ya incluidos
+          en este monto. Si vas a registrar movimientos viejos, pon aquí una fecha anterior a ellos.
+        </Muted>
       </Card>
 
       {isCredit ? (
         <Card>
           <Label>Límite de crédito</Label>
+          {dual && mainCur === base ? (
+            <>
+              <ChipRow>
+                <Chip label={`En ${base}`} selected={!limitInForeign} onPress={() => setLimitInForeign(false)} />
+                <Chip label={`En ${foreign}`} selected={limitInForeign} onPress={() => setLimitInForeign(true)} />
+              </ChipRow>
+              <Muted>Ambos saldos comparten este límite; se convierte con el tipo de cambio del día.</Muted>
+            </>
+          ) : null}
           <Input value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder="30,000" />
           <Label>Día de corte</Label>
           <Input value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" placeholder="Ej. 15" maxLength={2} />
@@ -268,7 +343,8 @@ export default function CuentaForm() {
           accountId={id}
           statementDay={Number(cutDay) || null}
           dueDays={Number(dueDays) || null}
-          currency={household.currency}
+          currency={mainCur}
+          foreignCurrency={dual && mainCur === base ? foreign : null}
         />
       ) : null}
       {isCredit && !editing ? <Muted>Después de guardarla podrás capturar fechas exactas de corte y pago de cada mes.</Muted> : null}

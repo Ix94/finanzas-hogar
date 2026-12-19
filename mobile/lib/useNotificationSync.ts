@@ -22,7 +22,7 @@ export function useNotificationSync(auto = true) {
       supabase.from('reminders').select('*').eq('household_id', householdId),
     ]);
     const prefs = getPrefs();
-    const plan = planNotifications(p.data ?? [], r.data ?? [], prefs, (n) => money(n, currency));
+    const plan = planNotifications(p.data ?? [], r.data ?? [], prefs, (n, c) => money(n, c ?? currency));
     await syncScheduled(plan, prefs);
   }, [householdId, currency]);
 

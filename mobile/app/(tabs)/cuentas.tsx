@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 
 import { Button, C, Card, Empty, H2, Loading, Muted, ProgressBar, Row, Screen } from '@/components/ui';
-import { money, utilizationColor } from '@/lib/format';
+import { dualMoney, money, utilizationColor } from '@/lib/format';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { ACCOUNT_KIND_LABEL, type Account, type AccountBalance, type Card as CardT } from '@/lib/types';
@@ -29,7 +29,8 @@ export default function Cuentas() {
   const [showArchived, setShowArchived] = useState(false);
   const cur = household?.currency ?? 'MXN';
   const name = (id: string | null) => members.find((m) => m.id === id)?.display_name ?? '—';
-  const balance = (id: string) => Number(d.balances.find((b) => b.account_id === id)?.balance ?? 0);
+  const balRow = (id: string) => d.balances.find((b) => b.account_id === id);
+  const balance = (id: string) => Number(balRow(id)?.balance ?? 0);
 
   const active = d.accounts.filter((a) => !a.archived);
   const archivedAccounts = d.accounts.filter((a) => a.archived);
@@ -51,7 +52,12 @@ export default function Cuentas() {
         const cards = d.cards.filter((c) => c.account_id === a.id && !c.archived);
         const bal = balance(a.id);
         const isDebt = a.kind === 'credit' || a.kind === 'loan';
-        const pct = a.credit_limit ? (bal / Number(a.credit_limit)) * 100 : 0;
+        const br = balRow(a.id);
+        const limitBase = Number(br?.credit_limit ?? a.credit_limit ?? 0);
+        const pct = limitBase ? (bal / limitBase) * 100 : 0;
+        const aCur = a.currency ?? cur;
+        const native = br?.balance_main != null ? dualMoney(br.balance_main, aCur, br.balance_foreign, a.foreign_currency) : money(bal, cur);
+        const showBase = (aCur !== cur || !!a.foreign_currency) && Math.abs(bal) > 0.005;
         return (
           <Card key={a.id}>
             <Pressable
@@ -67,8 +73,8 @@ export default function Cuentas() {
                   </Muted>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={{ fontWeight: '700', fontSize: 16, color: isDebt && bal > 0 ? C.danger : C.text }}>{money(bal, cur)}</Text>
-                  <Muted>{isDebt ? 'deuda' : 'saldo'}</Muted>
+                  <Text style={{ fontWeight: '700', fontSize: 16, color: isDebt && bal > 0 ? C.danger : C.text, textAlign: 'right' }}>{native}</Text>
+                  <Muted>{isDebt ? 'deuda' : 'saldo'}{showBase ? ` · ≈ ${money(bal, cur)}` : ''}</Muted>
                 </View>
               </Row>
             </Pressable>
@@ -76,7 +82,7 @@ export default function Cuentas() {
               <>
                 <ProgressBar pct={pct} color={utilizationColor(pct)} />
                 <Muted>
-                  Límite {money(a.credit_limit, cur)} · corte día {a.statement_day ?? '—'} · pagar {a.payment_due_days ?? '—'} días después
+                  Límite {money(a.credit_limit, a.credit_limit_currency ?? aCur)} · corte día {a.statement_day ?? '—'} · pagar {a.payment_due_days ?? '—'} días después
                   {a.annual_interest_rate ? ` · tasa ${a.annual_interest_rate}% anual` : ''}
                 </Muted>
               </>

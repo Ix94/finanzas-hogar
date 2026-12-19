@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Text, TextInput, View } from 'react-native';
 
 import { CategoryEditor } from '@/components/categories';
@@ -8,8 +8,9 @@ import { Button, C, Card, Chip, ChipRow, Label, Input, Loading, Muted, Row, Scre
 import { verifyIdentity } from '@/lib/biometric';
 import { confirmAction } from '@/lib/confirm';
 import { canModifyTx } from '@/lib/permissions';
-import { daysAgo, isoDate, money, parseAmount } from '@/lib/format';
+import { daysAgo, isoDate, longDate, money, parseAmount } from '@/lib/format';
 import { currencyInfo } from '@/lib/currencies';
+import { parseRate, saveRate, suggestedRate } from '@/lib/fx';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { pickImage, uploadReceipt } from '@/lib/upload';
@@ -97,6 +98,13 @@ export default function NuevoMovimiento() {
   const [feeTx, setFeeTx] = useState<{ id: string; amount: number } | null>(null);
   const [existingReceipt, setExistingReceipt] = useState<string | null>(null);
   const [editLoaded, setEditLoaded] = useState(!editing);
+  // Monedas: moneda del movimiento, tipo de cambio editable y, al pagar otra moneda, cuánto se abona.
+  const [txCur, setTxCur] = useState<string | null>(null);
+  const [rateText, setRateText] = useState('');
+  const [toCur, setToCur] = useState<string | null>(null);
+  const [toAmountText, setToAmountText] = useState('');
+  const [rates, setRates] = useState<Record<string, number>>({});
+  const asked = useRef(new Set<string>());
 
   useEffect(() => {
     if (!editId) return;
@@ -118,6 +126,10 @@ export default function NuevoMovimiento() {
         setInstallments(tx.installments || 1);
         setIsShared(tx.is_shared ?? true);
         setExistingReceipt(tx.receipt_path);
+        if (tx.currency) setTxCur(tx.currency);
+        if (tx.fx_rate) setRateText(String(tx.fx_rate));
+        if (tx.to_currency) setToCur(tx.to_currency);
+        if (tx.to_amount != null) setToAmountText(String(tx.to_amount));
         if (!MAIN_KINDS.some((k) => k.kind === tx.kind)) setShowOther(true);
       }
       const fee = f.data?.[0];
@@ -170,6 +182,40 @@ export default function NuevoMovimiento() {
   const isRollover = kind === 'card_payment' && method?.account.kind === 'credit';
   const amount = parseAmount(amountText);
 
+  // --- Monedas -------------------------------------------------------------
+  const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))];
+  const curOptions = uniq([method?.account.currency ?? cur, method?.account.foreign_currency, cur, cur === 'USD' ? null : 'USD']);
+  const effCur = txCur && curOptions.includes(txCur) ? txCur : curOptions[0];
+  const destCurs = dest ? uniq([dest.currency ?? cur, dest.foreign_currency]) : [];
+  const targetCur = dest ? (toCur && destCurs.includes(toCur) ? toCur : destCurs.includes(effCur) ? effCur : destCurs[0]) : null;
+  const needsTo = !!targetCur && targetCur !== effCur;
+  const householdId = household?.id;
+
+  useEffect(() => {
+    if (!householdId) return;
+    for (const c of [effCur, targetCur]) {
+      if (!c || c === cur || asked.current.has(c)) continue;
+      asked.current.add(c);
+      suggestedRate(householdId, cur, c).then((r) => {
+        if (r) setRates((prev) => ({ ...prev, [c]: r.rate }));
+      });
+    }
+  }, [householdId, cur, effCur, targetCur]);
+
+  const suggested = effCur === cur ? 1 : rates[effCur];
+  const rate = effCur === cur ? null : (parseRate(rateText) ?? suggested ?? null);
+  const rateOf = (c: string | null) => (c === cur ? 1 : c === effCur ? rate : c ? rates[c] : null);
+  const toRate = rateOf(targetCur);
+  const fromRate = rateOf(effCur);
+  const toSuggested = needsTo && fromRate && toRate ? Math.round(((amount * fromRate) / toRate) * 100) / 100 : null;
+  const toAmount = needsTo ? parseAmount(toAmountText) || toSuggested || 0 : null;
+
+  function changeCurrency(c: string) {
+    setTxCur(c);
+    setRateText('');
+    setToAmountText('');
+  }
+
   function changeKind(k: TransactionKind) {
     setShowCatEditor(false);
     setKind(k);
@@ -191,6 +237,27 @@ export default function NuevoMovimiento() {
     if (!household || !method || readOnly) return;
     if (amount <= 0) return Alert.alert('Monto', 'Escribe un monto mayor a cero.');
     if (DEST_KINDS[kind] && !dest) return Alert.alert('Destino', kind === 'card_payment' ? '¿Qué tarjeta estás pagando?' : '¿A qué cuenta va el dinero?');
+    if (effCur !== cur && !rate) return Alert.alert('Tipo de cambio', `Escribe a cuánto está el ${effCur} (cuántos ${currencyInfo(cur).symbol} por 1).`);
+    if (needsTo && !(toAmount && toAmount > 0)) return Alert.alert('Monto abonado', `¿Cuántos ${targetCur} se abonaron?`);
+
+    // Movimiento anterior al saldo inicial de la cuenta: preguntar si debe contar.
+    const early = [method.account, dest].filter((a): a is Account => !!a && !!a.opening_date && date < a.opening_date);
+    if (early.length > 0) {
+      const names = early.map((a) => `${a.name} (saldo al ${longDate(a.opening_date!)})`).join(' y ');
+      const count = await confirmAction(
+        '¿Este movimiento cambia el saldo?',
+        `${names}. Este movimiento es del ${longDate(date)}, antes de esa fecha.\n\n` +
+          '• "Que sí cuente": el saldo que escribiste era de antes de este movimiento; se ajusta la fecha del saldo inicial.\n' +
+          '• "Ya estaba incluido": el saldo que escribiste ya lo tomaba en cuenta; no cambia.',
+        'Que sí cuente',
+        false,
+        'Ya estaba incluido',
+      );
+      if (count) {
+        const { error } = await supabase.from('accounts').update({ opening_date: date }).in('id', early.map((a) => a.id));
+        if (error) return Alert.alert('Error', error.message);
+      }
+    }
 
     setSaving(true);
     try {
@@ -208,7 +275,14 @@ export default function NuevoMovimiento() {
         installments,
         is_shared: isShared,
         receipt_path,
+        currency: effCur,
+        fx_rate: rate,
+        to_currency: needsTo ? targetCur : null,
+        to_amount: needsTo ? toAmount : null,
       };
+      // Si escribiste tu propio tipo de cambio, queda como el del día para el hogar.
+      const typed = parseRate(rateText);
+      if (effCur !== cur && typed && typed !== suggested) await saveRate(household.id, effCur, typed, 'manual');
       let txId = editId ?? '';
       if (editing) {
         const { error } = await supabase.from('transactions').update(row).eq('id', editId);
@@ -269,7 +343,7 @@ export default function NuevoMovimiento() {
     if (!(await verifyIdentity('Confirma para borrar el movimiento'))) return;
     const ok = await confirmAction(
       'Eliminar movimiento',
-      `${money(amount, cur)}${feeTx ? ' y su comisión ligada' : ''}. Esta acción no se puede deshacer.`,
+      `${money(amount, effCur)}${feeTx ? ' y su comisión ligada' : ''}. Esta acción no se puede deshacer.`,
       'Eliminar',
       true,
     );
@@ -313,7 +387,7 @@ export default function NuevoMovimiento() {
         <Card>
           <Label>Monto</Label>
           <Row>
-            <Text style={{ fontSize: 34, color: C.muted }}>{currencyInfo(cur).symbol}</Text>
+            <Text style={{ fontSize: 34, color: C.muted }}>{currencyInfo(effCur).symbol}</Text>
             <TextInput
               value={amountText}
               onChangeText={setAmountText}
@@ -324,6 +398,32 @@ export default function NuevoMovimiento() {
               style={{ flex: 1, minWidth: 0, width: '100%', fontSize: 34, fontWeight: '700', color: C.text, paddingVertical: 4 }}
             />
           </Row>
+          {curOptions.length > 1 ? (
+            <ChipRow>
+              {curOptions.map((c) => (
+                <Chip key={c} label={`${currencyInfo(c).flag} ${c}`} selected={effCur === c} onPress={() => changeCurrency(c)} />
+              ))}
+            </ChipRow>
+          ) : null}
+          {effCur !== cur ? (
+            <View style={{ backgroundColor: C.bg, borderRadius: 12, padding: 10, gap: 4 }}>
+              <Row>
+                <Text style={{ color: C.text, flexShrink: 1 }}>Tipo de cambio: 1 {effCur} =</Text>
+                <Input
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={rateText}
+                  onChangeText={setRateText}
+                  keyboardType="decimal-pad"
+                  placeholder={suggested ? String(suggested) : 'Ej. 26.10'}
+                />
+                <Text style={{ color: C.text }}>{currencyInfo(cur).symbol}</Text>
+              </Row>
+              <Muted>
+                {suggested ? `Sugerido de hoy: ${suggested}. Cámbialo si tu banco usó otro.` : 'Sin internet: escribe el tipo de cambio.'}
+                {rate && amount > 0 ? `  ≈ ${money(amount * rate, cur)}` : ''}
+              </Muted>
+            </View>
+          ) : null}
 
           <Label>{kind === 'card_payment' ? '¿Con qué pagas?' : kind === 'income' ? '¿A qué cuenta entra?' : '¿Con qué?'}</Label>
           <ChipRow>
@@ -346,6 +446,42 @@ export default function NuevoMovimiento() {
                   <Chip key={a.id} label={`${kindEmoji(a.kind)} ${a.name}`} selected={dest?.id === a.id} onPress={() => setToAccountId(a.id)} />
                 ))}
               </ChipRow>
+              {destCurs.length > 1 ? (
+                <>
+                  <Label>{kind === 'card_payment' ? '¿Qué saldo pagas?' : '¿En qué moneda entra?'}</Label>
+                  <ChipRow>
+                    {destCurs.map((c) => (
+                      <Chip
+                        key={c}
+                        label={`Saldo en ${c}`}
+                        selected={targetCur === c}
+                        onPress={() => {
+                          setToCur(c);
+                          setToAmountText('');
+                        }}
+                      />
+                    ))}
+                  </ChipRow>
+                </>
+              ) : null}
+              {needsTo ? (
+                <>
+                  <Label>{kind === 'card_payment' ? `Se abona al saldo en ${targetCur}` : `Entra en ${targetCur}`}</Label>
+                  <Row>
+                    <Text style={{ color: C.muted, fontSize: 18 }}>{currencyInfo(targetCur).symbol}</Text>
+                    <Input
+                      style={{ flex: 1, minWidth: 0 }}
+                      value={toAmountText}
+                      onChangeText={setToAmountText}
+                      keyboardType="decimal-pad"
+                      placeholder={toSuggested ? String(toSuggested) : '0.00'}
+                    />
+                  </Row>
+                  <Muted>
+                    Pagas {money(amount, effCur)} y se abonan {money(toAmount ?? 0, targetCur!)}. Usa lo que diga tu comprobante.
+                  </Muted>
+                </>
+              ) : null}
             </>
           ) : null}
 
@@ -410,7 +546,7 @@ export default function NuevoMovimiento() {
                   <Chip key={n} label={n === 1 ? 'Una exhibición' : `${n} meses`} selected={installments === n} onPress={() => setInstallments(n)} />
                 ))}
               </ChipRow>
-              {installments > 1 && amount > 0 ? <Muted>{money(amount / installments, cur)} al mes</Muted> : null}
+              {installments > 1 && amount > 0 ? <Muted>{money(amount / installments, effCur)} al mes</Muted> : null}
             </>
           ) : null}
 
@@ -444,7 +580,7 @@ export default function NuevoMovimiento() {
         ) : (
           <>
             <Button
-              title={`${editing ? 'Guardar cambios' : 'Guardar'} ${amount > 0 ? money(amount, cur) : ''}`}
+              title={`${editing ? 'Guardar cambios' : 'Guardar'} ${amount > 0 ? money(amount, effCur) : ''}`}
               onPress={save}
               loading={saving}
               disabled={!method || amount <= 0}

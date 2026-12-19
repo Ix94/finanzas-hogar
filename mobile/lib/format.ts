@@ -73,3 +73,18 @@ export function utilizationColor(pct: number | null | undefined): string {
   if (p >= 30) return '#ca8a04';
   return '#16a34a';
 }
+
+/** "L 3,000.00 + $ 160.00" para cuentas bimoneda; omite la parte en cero (salvo si todo es cero). */
+export function dualMoney(
+  main: number | string | null | undefined,
+  mainCur: string,
+  foreign: number | string | null | undefined,
+  foreignCur: string | null | undefined,
+  sep = ' + ',
+): string {
+  const m = Number(main ?? 0);
+  const f = Number(foreign ?? 0);
+  if (!foreignCur || Math.abs(f) < 0.005) return money(m, mainCur);
+  if (Math.abs(m) < 0.005) return money(f, foreignCur);
+  return money(m, mainCur) + sep + money(f, foreignCur);
+}

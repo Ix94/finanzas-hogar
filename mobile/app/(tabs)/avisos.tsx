@@ -152,7 +152,7 @@ export default function Avisos() {
     }
   }
 
-  const upcoming = planNotifications(d.payments, d.reminders, prefs, (n) => money(n, cur)).slice(0, 6);
+  const upcoming = planNotifications(d.payments, d.reminders, prefs, (n, c) => money(n, c ?? cur)).slice(0, 6);
 
   return (
     <Screen onRefresh={refresh}>

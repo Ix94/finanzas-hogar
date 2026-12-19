@@ -13,6 +13,8 @@ interface Statement {
   due_date: string;
   no_interest_payment: number | null;
   minimum_payment: number | null;
+  no_interest_payment_foreign?: number | null;
+  minimum_payment_foreign?: number | null;
 }
 
 /**
@@ -25,12 +27,15 @@ export function StatementDates({
   statementDay,
   dueDays,
   currency,
+  foreignCurrency = null,
 }: {
   householdId: string;
   accountId: string;
   statementDay: number | null;
   dueDays: number | null;
   currency: string;
+  /** Tarjeta bimoneda: montos del estado de cuenta también en esta moneda. */
+  foreignCurrency?: string | null;
 }) {
   const [list, setList] = useState<Statement[]>([]);
   const [open, setOpen] = useState(false);
@@ -38,6 +43,8 @@ export function StatementDates({
   const [due, setDue] = useState<string | null>(null);
   const [noInterest, setNoInterest] = useState('');
   const [minimum, setMinimum] = useState('');
+  const [noInterestF, setNoInterestF] = useState('');
+  const [minimumF, setMinimumF] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [reload, setReload] = useState(0);
@@ -46,7 +53,7 @@ export function StatementDates({
   useEffect(() => {
     supabase
       .from('statements')
-      .select('id, cut_date, due_date, no_interest_payment, minimum_payment')
+      .select('*')
       .eq('account_id', accountId)
       .order('cut_date', { ascending: false })
       .limit(6)
@@ -65,6 +72,12 @@ export function StatementDates({
         due_date: due,
         no_interest_payment: parseAmount(noInterest) || null,
         minimum_payment: parseAmount(minimum) || null,
+        ...(foreignCurrency
+          ? {
+              no_interest_payment_foreign: parseAmount(noInterestF) || null,
+              minimum_payment_foreign: parseAmount(minimumF) || null,
+            }
+          : {}),
       },
       { onConflict: 'account_id,cut_date' },
     );
@@ -74,6 +87,8 @@ export function StatementDates({
     setDue(null);
     setNoInterest('');
     setMinimum('');
+    setNoInterestF('');
+    setMinimumF('');
     load();
   }
 
@@ -104,6 +119,13 @@ export function StatementDates({
                 {s.minimum_payment ? `Mínimo: ${money(s.minimum_payment, currency)}` : ''}
               </Muted>
             ) : null}
+            {foreignCurrency && (s.no_interest_payment_foreign || s.minimum_payment_foreign) ? (
+              <Muted>
+                {s.no_interest_payment_foreign ? `Sin intereses: ${money(s.no_interest_payment_foreign, foreignCurrency)}` : ''}
+                {s.no_interest_payment_foreign && s.minimum_payment_foreign ? ' · ' : ''}
+                {s.minimum_payment_foreign ? `Mínimo: ${money(s.minimum_payment_foreign, foreignCurrency)}` : ''}
+              </Muted>
+            ) : null}
           </View>
           <Text onPress={() => remove(s)} style={{ color: C.muted, fontWeight: '600' }}>
             Quitar
@@ -117,9 +139,19 @@ export function StatementDates({
           <Label>Fecha límite de pago</Label>
           <DateField value={due} onChange={setDue} placeholder="Elegir fecha de pago" />
           <Label>Pago para no generar intereses (opcional)</Label>
-          <Input value={noInterest} onChangeText={setNoInterest} keyboardType="decimal-pad" placeholder="0.00" />
+          <Row>
+            <Input style={{ flex: 1, minWidth: 0 }} value={noInterest} onChangeText={setNoInterest} keyboardType="decimal-pad" placeholder={currency} />
+            {foreignCurrency ? (
+              <Input style={{ flex: 1, minWidth: 0 }} value={noInterestF} onChangeText={setNoInterestF} keyboardType="decimal-pad" placeholder={foreignCurrency} />
+            ) : null}
+          </Row>
           <Label>Pago mínimo (opcional)</Label>
-          <Input value={minimum} onChangeText={setMinimum} keyboardType="decimal-pad" placeholder="0.00" />
+          <Row>
+            <Input style={{ flex: 1, minWidth: 0 }} value={minimum} onChangeText={setMinimum} keyboardType="decimal-pad" placeholder={currency} />
+            {foreignCurrency ? (
+              <Input style={{ flex: 1, minWidth: 0 }} value={minimumF} onChangeText={setMinimumF} keyboardType="decimal-pad" placeholder={foreignCurrency} />
+            ) : null}
+          </Row>
           <Button title="Guardar fechas" onPress={save} loading={saving} />
           <Button title="Cancelar" onPress={() => setOpen(false)} variant="secondary" />
         </>

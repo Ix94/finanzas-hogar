@@ -59,6 +59,8 @@ function Navigator() {
         <Stack.Screen name="cuenta-nueva" options={{ title: 'Cuenta', presentation: 'modal' }} />
         <Stack.Screen name="tarjeta-nueva" options={{ title: 'Plástico', presentation: 'modal' }} />
         <Stack.Screen name="categorias" options={{ title: 'Categorías' }} />
+        <Stack.Screen name="balance" options={{ title: 'Balance general' }} />
+        <Stack.Screen name="presupuestos" options={{ title: 'Presupuestos' }} />
         <Stack.Screen name="hogar" options={{ title: 'Hogar y personas' }} />
       </Stack.Protected>
     </Stack>
