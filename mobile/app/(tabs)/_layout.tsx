@@ -1,12 +1,16 @@
 import * as Notifications from 'expo-notifications';
 import { router, Tabs } from 'expo-router';
 import { useEffect } from 'react';
-import { Pressable, Text } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { C } from '@/components/ui';
 import { notificationsSupported } from '@/lib/notifications';
 import { useApp } from '@/lib/session';
 import { useNotificationSync } from '@/lib/useNotificationSync';
+
+// Alto de la barra de pestañas de React Navigation (sin contar el área segura).
+const TAB_BAR_HEIGHT = 49;
 
 function TabIcon({ emoji, focused }: { emoji: string; focused: boolean }) {
   return <Text style={{ fontSize: 22, opacity: focused ? 1 : 0.55 }}>{emoji}</Text>;
@@ -18,23 +22,34 @@ function icon(emoji: string) {
   };
 }
 
-function AddButton() {
+/**
+ * Botón flotante para registrar: abajo a la derecha, encima de la barra de pestañas.
+ * Semitransparente para no tapar lo que hay detrás; al tocarlo se ve sólido.
+ */
+function AddFab() {
+  const insets = useSafeAreaInsets();
   return (
     <Pressable
+      accessibilityRole="button"
       accessibilityLabel="Registrar movimiento"
       onPress={() => router.push('/nuevo')}
+      hitSlop={8}
       style={({ pressed }) => ({
-        marginRight: 16,
-        backgroundColor: C.primary,
-        borderRadius: 999,
-        paddingHorizontal: 14,
-        paddingVertical: 8,
-        opacity: pressed ? 0.8 : 1,
+        position: 'absolute',
+        right: 18,
+        bottom: TAB_BAR_HEIGHT + insets.bottom + 18,
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: pressed ? C.primary : 'rgba(79, 70, 229, 0.72)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.6)',
+        transform: [{ scale: pressed ? 0.94 : 1 }],
       })}>
-      {/* Con letra del sistema grande el texto se partía en dos líneas: se limita el
-          crecimiento y se fuerza una sola línea. */}
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>
-        ＋ Registrar
+      <Text allowFontScaling={false} style={{ color: '#fff', fontSize: 34, lineHeight: 38, fontWeight: '300' }}>
+        ＋
       </Text>
     </Pressable>
   );
@@ -77,13 +92,12 @@ function NotificationEffects() {
 
 export default function TabLayout() {
   return (
-    <>
+    <View style={{ flex: 1 }}>
       {notificationsSupported ? <NotificationEffects /> : null}
       <Tabs
         screenOptions={{
           tabBarActiveTintColor: C.primary,
           headerLeft: () => <HouseButton />,
-          headerRight: () => <AddButton />,
           headerTitleAlign: 'center',
           headerTitleAllowFontScaling: false,
           sceneStyle: { backgroundColor: C.bg },
@@ -94,6 +108,7 @@ export default function TabLayout() {
         <Tabs.Screen name="avisos" options={{ title: 'Avisos', tabBarIcon: icon('🔔') }} />
         <Tabs.Screen name="cuentas" options={{ title: 'Tarjetas', tabBarIcon: icon('💳') }} />
       </Tabs>
-    </>
+      <AddFab />
+    </View>
   );
 }

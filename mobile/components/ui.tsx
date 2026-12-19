@@ -177,7 +177,7 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 const s = StyleSheet.create({
-  screen: { padding: 16, gap: 12, paddingBottom: 48 },
+  screen: { padding: 16, gap: 12, paddingBottom: 100 }, // espacio para el botón flotante
   card: {
     backgroundColor: C.card,
     borderRadius: 16,
