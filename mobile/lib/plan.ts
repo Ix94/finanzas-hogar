@@ -199,6 +199,8 @@ export interface PayoffResult {
   months: number;
   totalInterest: number;
   order: string[]; // nombres en el orden en que quedan liquidadas
+  /** Mes a mes: cuánto pagar a cada deuda y cuánto queda en total. */
+  schedule: { month: number; payments: Record<string, number>; remaining: number; paidOff: string[] }[];
 }
 
 /** Pago mínimo estimado cuando no se capturó el estado de cuenta: 5% del saldo, mínimo $200. */
@@ -216,6 +218,7 @@ export function simulatePayoff(
   const order: string[] = [];
   let totalInterest = 0;
   let month = 0;
+  const schedule: PayoffResult['schedule'] = [];
 
   const priority = (a: DebtInput, b: DebtInput) =>
     strategy === 'avalanche' ? b.apr - a.apr || a.balance - b.balance : a.balance - b.balance || b.apr - a.apr;
@@ -231,11 +234,14 @@ export function simulatePayoff(
     }
     // 2) Mínimos
     let available = monthlyBudget;
+    const payments: Record<string, number> = {};
+    const before = new Set(order);
     for (const d of ds) {
       if (d.balance <= 0.005) continue;
       const pay = Math.min(d.minPayment, d.balance, available);
       d.balance -= pay;
       available -= pay;
+      payments[d.id] = (payments[d.id] ?? 0) + pay;
     }
     // 3) Excedente a la deuda prioritaria (lo que se libera de las ya pagadas se suma solo)
     const targets = ds.filter((d) => d.balance > 0.005).sort(priority);
@@ -244,14 +250,22 @@ export function simulatePayoff(
       const pay = Math.min(d.balance, available);
       d.balance -= pay;
       available -= pay;
+      payments[d.id] = (payments[d.id] ?? 0) + pay;
     }
     for (const d of ds) {
       if (d.balance <= 0.005 && !order.includes(d.name)) order.push(d.name);
     }
+    for (const id of Object.keys(payments)) payments[id] = Math.round(payments[id] * 100) / 100;
+    schedule.push({
+      month,
+      payments,
+      remaining: Math.round(ds.reduce((a, d) => a + Math.max(d.balance, 0), 0) * 100) / 100,
+      paidOff: order.filter((n) => !before.has(n)),
+    });
   }
 
   const feasible = ds.every((d) => d.balance <= 0.005);
-  return { strategy, feasible, months: month, totalInterest, order };
+  return { strategy, feasible, months: month, totalInterest, order, schedule };
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState as RNAppState } from 'react-native';
 
+import { checkConnection, clearOfflineData, flushOutbox, getSyncState, onSynced } from './offline';
 import { supabase } from './supabase';
 import type { Household, Member } from './types';
 
@@ -34,12 +35,14 @@ interface HouseholdState {
 const NO_HOUSEHOLD: HouseholdState = { household: null, members: [], myMemberIds: [], defaultMemberId: null };
 
 async function fetchHouseholdState(userId: string): Promise<HouseholdState> {
-  const { data: hh } = await supabase
+  const { data: hh, error } = await supabase
     .from('households')
     .select('*')
     .order('created_at')
     .limit(1)
     .maybeSingle();
+  // Sin internet y sin copia guardada: no confundir con "no tiene hogar" (mandaría a crear uno).
+  if (error && !hh) throw error;
   if (!hh) return NO_HOUSEHOLD;
   const [{ data: mem }, { data: links }] = await Promise.all([
     supabase.from('members').select('*').eq('household_id', hh.id).order('created_at'),
@@ -83,15 +86,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!userId) return;
     let alive = true;
-    fetchHouseholdState(userId).then((next) => alive && apply(userId, next));
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const attempt = () =>
+      fetchHouseholdState(userId)
+        .then((next) => alive && apply(userId, next))
+        .catch(() => {
+          if (alive) retry = setTimeout(attempt, 5000);
+        });
+    attempt();
     return () => {
       alive = false;
+      clearTimeout(retry);
     };
   }, [userId, apply]);
 
   const refresh = useCallback(async () => {
     if (!userId) return;
-    apply(userId, await fetchHouseholdState(userId));
+    try {
+      apply(userId, await fetchHouseholdState(userId));
+    } catch {
+      // sin internet ni copia: se conserva lo que ya se ve
+    }
   }, [userId, apply]);
 
   // Tiempo real: si alguien registra algo en otro teléfono (aunque compartan correo),
@@ -121,6 +136,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [householdId]);
 
+  // Sin internet: al volver la conexión se envían los cambios en cola y se recargan los datos.
+  useEffect(() => {
+    if (!userId) return;
+    void flushOutbox();
+    const off = onSynced(() => refreshRef.current());
+    const timer = setInterval(() => {
+      const st = getSyncState();
+      if (st.offline) void checkConnection();
+      else if (st.pending) void flushOutbox();
+    }, 20000);
+    const sub = RNAppState.addEventListener('change', (s) => {
+      if (s === 'active')
+        void checkConnection().then((ok) => {
+          if (ok) void flushOutbox();
+        });
+    });
+    return () => {
+      off();
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [userId]);
+
   const setActiveMember = useCallback((id: string) => {
     localStorage.setItem(ACTIVE_MEMBER_KEY, id);
     setStoredActive(id);
@@ -130,6 +168,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(ACTIVE_MEMBER_KEY);
     setStoredActive(null);
     await supabase.auth.signOut();
+    clearOfflineData();
   }, []);
 
   const value = useMemo<AppState>(() => {

@@ -133,6 +133,7 @@ export interface DebtOverview {
 
 export interface PaymentStatus {
   account_id: string;
+  minimum_payment?: number | null;
   name: string;
   due_date: string;
   required_payment: number;

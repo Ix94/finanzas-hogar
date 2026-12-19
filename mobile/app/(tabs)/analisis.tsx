@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 
 import { DataTable, GroupedBarChart } from '@/components/charts';
 import { Button, C, Card, Chip, ChipRow, Empty, H2, Input, Label, Loading, Muted, ProgressBar, Row, Screen } from '@/components/ui';
 import { currencyInfo } from '@/lib/currencies';
 import { isoDate, money, parseAmount } from '@/lib/format';
-import { estimateMinPayment, healthScore, simulatePayoff, type HealthLevel } from '@/lib/plan';
+import { PERIODS_PER_YEAR } from '@/lib/loan';
+import { fetchLoans } from '@/lib/loanData';
+import { estimateMinPayment, healthScore, simulatePayoff, type DebtInput, type HealthLevel } from '@/lib/plan';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import type { AccountBalance, BudgetStatus, Category, DebtOverview, MonthlyCashflow, PaymentStatus } from '@/lib/types';
@@ -29,14 +31,15 @@ interface Data {
   categories: Category[];
   rates: Record<string, number | null>;
   rollovers: number;
+  loanDebts: (DebtInput & { kind: 'loan' })[];
 }
 
-const EMPTY: Data = { cashflow: [], debts: [], balances: [], payments: [], budgets: [], categories: [], rates: {}, rollovers: 0 };
+const EMPTY: Data = { cashflow: [], debts: [], balances: [], payments: [], budgets: [], categories: [], rates: {}, rollovers: 0, loanDebts: [] };
 
 async function load(hid: string): Promise<Data> {
   const since = new Date();
   since.setDate(since.getDate() - 90);
-  const [cf, debts, bal, pay, bud, cats, accs, roll] = await Promise.all([
+  const [cf, debts, bal, pay, bud, cats, accs, roll, loanData] = await Promise.all([
     supabase.from('monthly_cashflow').select('*').eq('household_id', hid).order('month'),
     supabase.from('debt_overview').select('*').eq('household_id', hid),
     supabase.from('account_balances').select('*').eq('household_id', hid),
@@ -45,7 +48,18 @@ async function load(hid: string): Promise<Data> {
     supabase.from('categories').select('*').eq('household_id', hid).eq('is_income', false).eq('archived', false).order('name'),
     supabase.from('accounts').select('id, annual_interest_rate').eq('household_id', hid).eq('kind', 'credit'),
     supabase.from('debt_rollovers').select('transaction_id', { count: 'exact', head: true }).eq('household_id', hid).gte('occurred_on', isoDate(since)),
+    fetchLoans(hid).catch(() => null),
   ]);
+  // Préstamos que debo: la cuota (llevada a mensual) es su pago mínimo.
+  const loanDebts = (loanData?.accounts ?? [])
+    .filter((a) => a.kind === 'loan' && (loanData!.balances.get(a.id) ?? 0) > 0)
+    .map((a) => {
+      const l = loanData!.loans.find((x) => x.account_id === a.id);
+      const balance = loanData!.balances.get(a.id) ?? 0;
+      const perMonth = l ? PERIODS_PER_YEAR[l.frequency] / 12 : 1;
+      const cuota = l?.fixed_schedule && l.installment ? Number(l.installment) * perMonth : 0;
+      return { id: a.id, name: a.name, balance, apr: Number(l?.annual_rate ?? 0), minPayment: Math.min(balance, cuota), kind: 'loan' as const };
+    });
   return {
     cashflow: cf.data ?? [],
     debts: debts.data ?? [],
@@ -55,6 +69,7 @@ async function load(hid: string): Promise<Data> {
     categories: cats.data ?? [],
     rates: Object.fromEntries((accs.data ?? []).map((a) => [a.id, a.annual_interest_rate])),
     rollovers: roll.count ?? 0,
+    loanDebts,
   };
 }
 
@@ -167,7 +182,16 @@ export default function Analisis() {
 
       <Budgets data={d} fmt={fmt} onSaved={refresh} householdId={household?.id ?? ''} />
 
-      <DebtPlan debts={d.debts} rates={d.rates} fmt={fmt} avgIncome={avgIncome} avgSpending={avgSpending} />
+      <DebtPlan
+        debts={d.debts}
+        payments={d.payments}
+        loans={d.loanDebts}
+        rates={d.rates}
+        fmt={fmt}
+        avgIncome={avgIncome}
+        avgSpending={avgSpending}
+        householdId={household?.id ?? ''}
+      />
     </Screen>
   );
 }
@@ -266,91 +290,195 @@ function Budgets({ data, fmt, onSaved, householdId }: { data: Data; fmt: (n: num
   );
 }
 
+const PLAN_KEY = (hid: string) => `finanzas.debtPlan.${hid}`;
+
 function DebtPlan({
   debts,
+  payments,
+  loans,
   rates,
   fmt,
   avgIncome,
   avgSpending,
+  householdId,
 }: {
   debts: DebtOverview[];
+  payments: PaymentStatus[];
+  loans: DebtInput[];
   rates: Record<string, number | null>;
   fmt: (n: number) => string;
   avgIncome: number;
   avgSpending: number;
+  householdId: string;
 }) {
-  const inputs = debts
+  // Tarjetas: mínimo del estado de cuenta si se capturó; si no, 5% del saldo.
+  const cards = debts
     .filter((x) => Number(x.debt) > 0)
-    .map((x) => ({
-      id: x.account_id,
-      name: x.name,
-      balance: Number(x.debt),
-      apr: Number(rates[x.account_id] ?? 60),
-      minPayment: estimateMinPayment(Number(x.debt)),
-      assumedRate: rates[x.account_id] == null,
-    }));
+    .map((x) => {
+      const stmtMin = payments.find((p) => p.account_id === x.account_id)?.minimum_payment;
+      return {
+        id: x.account_id,
+        name: x.name,
+        balance: Number(x.debt),
+        apr: Number(rates[x.account_id] ?? 60),
+        minPayment: stmtMin ? Math.min(Number(stmtMin), Number(x.debt)) : estimateMinPayment(Number(x.debt)),
+        assumedRate: rates[x.account_id] == null,
+        assumedMin: !stmtMin,
+      };
+    });
+  const inputs = [...cards, ...loans.map((l) => ({ ...l, assumedRate: false, assumedMin: false }))];
   const minimums = inputs.reduce((a, x) => a + x.minPayment, 0);
   const surplus = Math.max(0, avgIncome - avgSpending);
   const suggested = Math.ceil(Math.max(minimums * 1.2, minimums + surplus * 0.5) / 100) * 100;
-  const [budgetText, setBudgetText] = useState('');
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(PLAN_KEY(householdId)) ?? 'null') as { strategy: 'avalanche' | 'snowball'; budget: string } | null;
+    } catch {
+      return null;
+    }
+  })();
+  const [budgetText, setBudgetText] = useState(saved?.budget ?? '');
+  const [chosen, setChosen] = useState<'avalanche' | 'snowball' | null>(saved?.strategy ?? null);
+  const [showAll, setShowAll] = useState(false);
   const budget = parseAmount(budgetText) || suggested;
 
   if (inputs.length === 0) {
     return (
       <Card>
         <H2>Plan para salir de deudas</H2>
-        <Empty>Sin deudas en tarjetas. 🎉</Empty>
+        <Empty>Sin deudas en tarjetas ni préstamos. 🎉</Empty>
       </Card>
     );
   }
 
   const av = simulatePayoff(inputs, budget, 'avalanche');
   const sn = simulatePayoff(inputs, budget, 'snowball');
-  const best = av.totalInterest <= sn.totalInterest ? av : sn;
-  const doneDate = (m: number) => {
+  const cheaper = av.totalInterest <= sn.totalInterest + 0.5 ? 'avalanche' : 'snowball';
+  const same = inputs.length === 1 || (av.months === sn.months && Math.abs(av.totalInterest - sn.totalInterest) < 1 && av.order.join() === sn.order.join());
+  const strategy = chosen ?? cheaper;
+  const plan = strategy === 'avalanche' ? av : sn;
+  const monthLabel = (m: number) => {
     const dt = new Date();
-    dt.setMonth(dt.getMonth() + m);
+    dt.setMonth(dt.getMonth() + m - 1);
     return `${MONTHS[dt.getMonth()]} ${dt.getFullYear()}`;
   };
+
+  function choose(st: 'avalanche' | 'snowball') {
+    setChosen(st);
+    localStorage.setItem(PLAN_KEY(householdId), JSON.stringify({ strategy: st, budget: budgetText }));
+  }
+  function changeBudget(t: string) {
+    setBudgetText(t);
+    localStorage.setItem(PLAN_KEY(householdId), JSON.stringify({ strategy: chosen ?? cheaper, budget: t }));
+  }
+
+  const first = plan.schedule[0];
+  const rows = showAll ? plan.schedule : plan.schedule.slice(0, 6);
 
   return (
     <Card>
       <H2>Plan para salir de deudas</H2>
       <Muted>
-        ¿Cuánto pueden destinar al mes a tarjetas? Sugerido: {fmt(suggested)} (mínimos estimados {fmt(minimums)}
-        {surplus > 0 ? ` + la mitad de lo que les sobra` : ''}).
+        Cómo se usa: 1) escribe cuánto pueden pagar al mes entre todas las deudas; 2) elige un método tocándolo; 3) cada mes paga lo que dice
+        “Este mes paga”.
       </Muted>
-      <Input value={budgetText} onChangeText={setBudgetText} keyboardType="decimal-pad" placeholder={`${suggested}`} />
-      {!av.feasible ? (
+      <Label>¿Cuánto pueden pagar al mes en total?</Label>
+      <Input value={budgetText} onChangeText={changeBudget} keyboardType="decimal-pad" placeholder={`${suggested}`} />
+      <Muted>
+        Sugerido {fmt(suggested)}: pagos mínimos {fmt(minimums)}
+        {surplus > 0 ? ' + la mitad de lo que les sobra cada mes' : ''}.
+      </Muted>
+      {budget < minimums ? (
+        <Text style={{ color: C.danger, fontWeight: '700' }}>⚠️ {fmt(budget)} no alcanza para los mínimos ({fmt(minimums)}). Paguen al menos eso para evitar mora.</Text>
+      ) : null}
+      {!plan.feasible ? (
         <Text style={{ color: C.text, fontWeight: '700' }}>⛔ Con {fmt(budget)} al mes la deuda no baja: los intereses son mayores. Suban el monto.</Text>
       ) : (
         <>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {[av, sn].map((r) => (
-              <View key={r.strategy} style={{ flex: 1, borderRadius: 12, padding: 12, gap: 2, backgroundColor: r === best ? C.primarySoft : C.bg, borderWidth: r === best ? 1 : 0, borderColor: C.primary }}>
-                <Text style={{ fontWeight: '700', color: C.text }}>
-                  {r.strategy === 'avalanche' ? 'Avalancha' : 'Bola de nieve'} {r === best ? '★' : ''}
+          {same ? (
+            <View style={{ backgroundColor: C.bg, borderRadius: 12, padding: 12, gap: 2 }}>
+              <Text style={{ fontSize: 20, fontWeight: '700', color: C.text }}>
+                {plan.months} {plan.months === 1 ? 'mes' : 'meses'} · libres en {monthLabel(plan.months)}
+              </Text>
+              <Muted>Intereses en total {fmt(plan.totalInterest)}</Muted>
+              <Muted>
+                {inputs.length === 1
+                  ? 'Con una sola deuda los dos métodos (avalancha y bola de nieve) son iguales. La elección importa cuando tengan 2 o más.'
+                  : 'Con estos saldos y tasas los dos métodos dan el mismo resultado.'}
+              </Muted>
+            </View>
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {[av, sn].map((r) => {
+                const selected = r.strategy === strategy;
+                return (
+                  <Pressable
+                    key={r.strategy}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => choose(r.strategy)}
+                    style={{ flex: 1, borderRadius: 12, padding: 12, gap: 2, backgroundColor: selected ? C.primarySoft : C.bg, borderWidth: 2, borderColor: selected ? C.primary : 'transparent' }}>
+                    <Text style={{ fontWeight: '700', color: C.text }}>
+                      {selected ? '◉' : '○'} {r.strategy === 'avalanche' ? 'Avalancha' : 'Bola de nieve'}
+                    </Text>
+                    <Muted style={{ fontSize: 12 }}>{r.strategy === 'avalanche' ? 'Primero la tasa más alta' : 'Primero la deuda más chica'}</Muted>
+                    <Text style={{ fontSize: 20, fontWeight: '700', color: C.text }}>{r.months} meses</Text>
+                    <Muted>libres en {monthLabel(r.months)}</Muted>
+                    <Muted>intereses {fmt(r.totalInterest)}</Muted>
+                    {r.strategy === cheaper ? <Text style={{ color: C.ok, fontSize: 12, fontWeight: '700' }}>★ Paga menos intereses</Text> : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {first ? (
+            <View style={{ backgroundColor: '#ecfdf5', borderRadius: 12, padding: 12, gap: 4 }}>
+              <Text style={{ fontWeight: '700', color: C.text }}>Este mes paga</Text>
+              {inputs.map((x) => (
+                <Row key={x.id}>
+                  <Text style={{ color: C.text, flex: 1 }}>{x.name}</Text>
+                  <Text style={{ color: C.text, fontWeight: '700' }}>{fmt(first.payments[x.id] ?? 0)}</Text>
+                </Row>
+              ))}
+              <Muted>
+                A todas al menos su mínimo; todo lo extra va a{' '}
+                <Text style={{ fontWeight: '700' }}>{plan.order[0] ?? inputs[0].name}</Text>. Cuando una se liquida, su pago se suma a la siguiente.
+              </Muted>
+            </View>
+          ) : null}
+
+          <Label>Calendario</Label>
+          <Row>
+            <Text style={{ flex: 1, color: C.muted, fontSize: 12 }}>Mes</Text>
+            <Text style={{ flex: 1.2, color: C.muted, fontSize: 12, textAlign: 'right' }}>Pagar</Text>
+            <Text style={{ flex: 1.2, color: C.muted, fontSize: 12, textAlign: 'right' }}>Quedan</Text>
+          </Row>
+          {rows.map((m) => (
+            <View key={m.month} style={{ paddingVertical: 2 }}>
+              <Row>
+                <Text style={{ flex: 1, color: C.text, fontSize: 13 }}>{monthLabel(m.month)}</Text>
+                <Text style={{ flex: 1.2, color: C.text, fontSize: 13, textAlign: 'right' }}>
+                  {fmt(Object.values(m.payments).reduce((a, n) => a + n, 0))}
                 </Text>
-                <Muted style={{ fontSize: 12 }}>{r.strategy === 'avalanche' ? 'Primero la tasa más alta' : 'Primero la deuda más chica'}</Muted>
-                <Text style={{ fontSize: 20, fontWeight: '700', color: C.text }}>{r.months} meses</Text>
-                <Muted>libres en {doneDate(r.months)}</Muted>
-                <Muted>intereses {fmt(r.totalInterest)}</Muted>
-              </View>
-            ))}
-          </View>
-          <Text style={{ color: C.text }}>
-            Orden recomendado: <Text style={{ fontWeight: '700' }}>{best.order.join(' → ')}</Text>. Paga el mínimo en todas y todo lo extra a la primera; al liquidarla, su pago pasa a la siguiente.
-          </Text>
-          {sn.months <= av.months && sn.totalInterest - av.totalInterest < 300 ? (
-            <Muted>La bola de nieve cuesta casi lo mismo y da victorias rápidas: elijan la que les motive más.</Muted>
+                <Text style={{ flex: 1.2, color: C.text, fontSize: 13, textAlign: 'right' }}>{fmt(m.remaining)}</Text>
+              </Row>
+              {m.paidOff.length ? <Text style={{ color: C.ok, fontSize: 12 }}>🎉 Liquidas {m.paidOff.join(' y ')}</Text> : null}
+            </View>
+          ))}
+          {plan.schedule.length > 6 ? (
+            <Text onPress={() => setShowAll(!showAll)} style={{ color: C.primary, fontWeight: '600', textAlign: 'center', paddingVertical: 4 }}>
+              {showAll ? 'Ver menos ▲' : `Ver los ${plan.schedule.length} meses ▼`}
+            </Text>
           ) : null}
         </>
       )}
-      {inputs.some((x) => x.assumedRate) ? (
-        <Muted>Se asumió 60 % anual en tarjetas sin tasa capturada. Mínimo estimado: 5 % del saldo (mín. {fmt(200)}).</Muted>
-      ) : (
-        <Muted>Mínimo estimado: 5 % del saldo (mín. {fmt(200)}). Simulación, no asesoría financiera profesional.</Muted>
-      )}
+      <Muted>
+        {inputs.some((x) => x.assumedRate) ? 'Se asumió 60 % anual en tarjetas sin tasa capturada (edítala en Tarjetas). ' : ''}
+        {inputs.some((x) => x.assumedMin) ? `Mínimo estimado 5 % del saldo (mín. ${fmt(200)}) donde no hay mínimo del estado de cuenta. ` : ''}
+        {loans.length ? 'Los préstamos usan su cuota como mínimo. ' : ''}
+        Simulación, no asesoría financiera profesional.
+      </Muted>
     </Card>
   );
 }

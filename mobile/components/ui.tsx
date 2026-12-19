@@ -15,6 +15,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { KeyboardScroll } from './keyboard';
 
+import { OfflineBanner } from './OfflineBanner';
+
 export const C = {
   bg: '#f6f7fb',
   card: '#ffffff',
@@ -48,10 +50,14 @@ export function Screen({
           contentContainerStyle={s.screen}
           keyboardShouldPersistTaps="handled"
           refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}>
+          <OfflineBanner />
           {children}
         </KeyboardScroll>
       ) : (
-        <View style={[s.screen, { flex: 1 }]}>{children}</View>
+        <View style={[s.screen, { flex: 1 }]}>
+          <OfflineBanner />
+          {children}
+        </View>
       )}
     </SafeAreaView>
   );

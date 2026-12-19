@@ -52,3 +52,21 @@ console.log('OK todas las pruebas');
   assert.equal(pendingLabel({ ...p, required_main: null }, m), 'L 4500.00');
   console.log('OK pendiente por moneda');
 }
+
+// Calendario del plan: el primer mes paga mínimos y el extra va a la tasa más alta
+{
+  const debts = [
+    { id: 'a', name: 'A', balance: 10000, apr: 60, minPayment: 500 },
+    { id: 'b', name: 'B', balance: 2000, apr: 30, minPayment: 200 },
+  ];
+  const av = simulatePayoff(debts, 3000, 'avalanche');
+  const sn = simulatePayoff(debts, 3000, 'snowball');
+  assert.equal(av.schedule[0].payments.b, 200, 'avalancha: B recibe solo el mínimo');
+  assert.equal(av.schedule[0].payments.a, 2800);
+  assert.equal(sn.schedule[0].payments.b, 2000 + 50, 'bola de nieve: liquida B (más su interés) primero');
+  assert.deepEqual(sn.schedule[0].paidOff, ['B']);
+  assert.equal(av.schedule.length, av.months);
+  assert.equal(av.schedule[av.months - 1].remaining, 0);
+  assert.ok(av.totalInterest < sn.totalInterest);
+  console.log('OK calendario del plan');
+}

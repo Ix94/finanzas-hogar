@@ -5,6 +5,7 @@ import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { C, Card, Chip, ChipRow, Empty, Loading, Muted, Row, Screen } from '@/components/ui';
 import { verifyIdentity } from '@/lib/biometric';
 import { money, shortDate } from '@/lib/format';
+import { applyPending } from '@/lib/offline';
 import { canModifyTx } from '@/lib/permissions';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
@@ -25,7 +26,11 @@ async function load(householdId: string): Promise<Data> {
     supabase.from('cards').select('*').eq('household_id', householdId),
     supabase.from('categories').select('*').eq('household_id', householdId),
   ]);
-  return { txs: txs.data ?? [], accounts: accounts.data ?? [], cards: cards.data ?? [], categories: categories.data ?? [] };
+  // Incluye lo registrado sin conexión que aún no se sincroniza.
+  const all = applyPending('transactions', (txs.data ?? []) as Transaction[]).sort(
+    (a, b) => b.occurred_on.localeCompare(a.occurred_on) || String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')),
+  );
+  return { txs: all, accounts: accounts.data ?? [], cards: cards.data ?? [], categories: categories.data ?? [] };
 }
 
 const ICON: Record<string, string> = {
@@ -60,8 +65,13 @@ export default function Movimientos() {
     return true;
   }
 
-  async function edit(t: Transaction) {
+  async function edit(t: Transaction & { _pending?: boolean }) {
     if (denied(t)) return;
+    if (t._pending)
+      return Alert.alert(
+        'Por sincronizar',
+        'Este movimiento se hizo sin conexión y aún no llega al servidor. Podrás editarlo cuando se sincronice; si te equivocaste, mantenlo presionado para borrarlo.',
+      );
     if (!(await verifyIdentity('Confirma para editar el movimiento'))) return;
     router.push({ pathname: '/nuevo', params: { id: t.id } });
   }
@@ -147,6 +157,9 @@ export default function Movimientos() {
                         ⚠️ Anterior al saldo inicial de {[a, to].filter((x) => x?.opening_date && t.occurred_on < x.opening_date).map((x) => x!.name).join(' y ')}: no cambia
                         ese saldo. Toca para editar y elegir “Que sí cuente”.
                       </Text>
+                    ) : null}
+                    {(t as Transaction & { _pending?: boolean })._pending ? (
+                      <Text style={{ color: '#3730a3', fontSize: 12 }}>⏳ Por sincronizar</Text>
                     ) : null}
                     {rollover ? <Text style={{ color: C.warning, fontSize: 12 }}>Pagada con otra tarjeta de crédito: la deuda solo cambió de banco</Text> : null}
                     {t.receipt_path ? (
