@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 
 import { money } from './format';
+import { fetchLoanReminders } from './loanData';
 import { getPrefs, notificationsSupported, syncScheduled } from './notifications';
 import { planNotifications } from './plan';
 import { useApp } from './session';
@@ -17,12 +18,13 @@ export function useNotificationSync(auto = true) {
 
   const resync = useCallback(async () => {
     if (!notificationsSupported || !householdId) return;
-    const [p, r] = await Promise.all([
+    const [p, r, loanRem] = await Promise.all([
       supabase.from('payment_status').select('*').eq('household_id', householdId),
       supabase.from('reminders').select('*').eq('household_id', householdId),
+      fetchLoanReminders(householdId).catch(() => []),
     ]);
     const prefs = getPrefs();
-    const plan = planNotifications(p.data ?? [], r.data ?? [], prefs, (n, c) => money(n, c ?? currency));
+    const plan = planNotifications(p.data ?? [], [...(r.data ?? []), ...loanRem], prefs, (n, c) => money(n, c ?? currency));
     await syncScheduled(plan, prefs);
   }, [householdId, currency]);
 

@@ -1,4 +1,5 @@
-export type AccountKind = 'debit' | 'credit' | 'cash' | 'savings' | 'loan';
+/** loan = préstamo que debo (pasivo); receivable = dinero que presté (activo). */
+export type AccountKind = 'debit' | 'credit' | 'cash' | 'savings' | 'loan' | 'receivable';
 export type CardRole = 'titular' | 'adicional';
 export type TransactionKind =
   | 'expense'
@@ -160,8 +161,32 @@ export const ACCOUNT_KIND_LABEL: Record<AccountKind, string> = {
   credit: 'Crédito',
   cash: 'Efectivo',
   savings: 'Ahorro',
-  loan: 'Préstamo',
+  loan: 'Préstamo que debo',
+  receivable: 'Dinero que presté',
 };
+
+export interface Loan {
+  account_id: string;
+  household_id: string;
+  lender: string | null;
+  principal: number | null;
+  annual_rate: number;
+  term_periods: number | null;
+  frequency: 'weekly' | 'biweekly' | 'monthly';
+  first_payment_date: string | null;
+  installment: number | null;
+  fixed_schedule: boolean;
+}
+
+export interface LoanCharge {
+  id: string;
+  household_id: string;
+  account_id: string;
+  name: string;
+  amount: number;
+  frequency: 'weekly' | 'monthly' | 'yearly';
+  active: boolean;
+}
 
 export const TX_KIND_LABEL: Record<TransactionKind, string> = {
   expense: 'Gasto',

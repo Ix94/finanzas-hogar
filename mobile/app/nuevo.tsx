@@ -14,21 +14,35 @@ import { parseRate, saveRate, suggestedRate } from '@/lib/fx';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { pickImage, uploadReceipt } from '@/lib/upload';
-import type { Account, AccountKind, Card as CardT, Category, Transaction, TransactionKind } from '@/lib/types';
+import { splitPayment } from '@/lib/loan';
+import type { Account, AccountKind, Card as CardT, Category, Loan, LoanCharge, Transaction, TransactionKind } from '@/lib/types';
 
 interface Data {
   accounts: Account[];
   cards: CardT[];
   categories: Category[];
+  loans: Loan[];
+  charges: LoanCharge[];
+  balances: { account_id: string; balance: number; balance_main?: number }[];
 }
 
 async function load(householdId: string): Promise<Data> {
-  const [a, c, cat] = await Promise.all([
+  const [a, c, cat, l, lc, b] = await Promise.all([
     supabase.from('accounts').select('*').eq('household_id', householdId).order('created_at'),
     supabase.from('cards').select('*').eq('household_id', householdId).order('created_at'),
     supabase.from('categories').select('*').eq('household_id', householdId).eq('archived', false).order('name'),
+    supabase.from('loans').select('*').eq('household_id', householdId),
+    supabase.from('loan_charges').select('*').eq('household_id', householdId),
+    supabase.from('account_balances').select('account_id, balance, balance_main').eq('household_id', householdId),
   ]);
-  return { accounts: a.data ?? [], cards: c.data ?? [], categories: cat.data ?? [] };
+  return {
+    accounts: a.data ?? [],
+    cards: c.data ?? [],
+    categories: cat.data ?? [],
+    loans: l.data ?? [],
+    charges: lc.data ?? [],
+    balances: b.data ?? [],
+  };
 }
 
 /** Un "medio de pago": un plástico concreto o una cuenta sin plástico (efectivo, débito sin tarjeta). */
@@ -42,7 +56,7 @@ interface Method {
 const MAIN_KINDS: { kind: TransactionKind; label: string }[] = [
   { kind: 'expense', label: '🔻 Gasto' },
   { kind: 'income', label: '🟢 Ingreso' },
-  { kind: 'card_payment', label: '💳 Pagar tarjeta' },
+  { kind: 'card_payment', label: '💳 Pagar tarjeta o préstamo' },
   { kind: 'transfer', label: '🔁 Transferir' },
 ];
 const OTHER_KINDS: { kind: TransactionKind; label: string }[] = [
@@ -57,7 +71,7 @@ const SOURCE_KINDS: Record<TransactionKind, AccountKind[]> = {
   expense: ['debit', 'credit', 'cash', 'savings'],
   income: ['debit', 'cash', 'savings'],
   card_payment: ['debit', 'cash', 'savings', 'credit'],
-  transfer: ['debit', 'cash', 'savings'],
+  transfer: ['debit', 'cash', 'savings', 'receivable'],
   cash_advance: ['credit'],
   fee: ['debit', 'credit', 'cash', 'savings', 'loan'],
   interest: ['credit', 'loan', 'debit'],
@@ -65,7 +79,7 @@ const SOURCE_KINDS: Record<TransactionKind, AccountKind[]> = {
 };
 const DEST_KINDS: Partial<Record<TransactionKind, AccountKind[]>> = {
   card_payment: ['credit', 'loan'],
-  transfer: ['debit', 'cash', 'savings'],
+  transfer: ['debit', 'cash', 'savings', 'receivable'],
   cash_advance: ['debit', 'cash', 'savings'],
 };
 
@@ -73,15 +87,22 @@ const RECENT_KEY = (memberId: string) => `finanzas.recent.${memberId}`;
 
 /** Registrar un movimiento, o editarlo si llega `?id=`. */
 export default function NuevoMovimiento() {
-  const { id: editId } = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; kind?: TransactionKind; to?: string; from?: string }>();
+  const editId = params.id;
   const editing = !!editId;
   const { household, members, activeMember, refresh } = useApp();
-  const [d, loading] = useHouseholdData(load, { accounts: [], cards: [], categories: [] } as Data);
+  const [d, loading] = useHouseholdData(load, { accounts: [], cards: [], categories: [], loans: [], charges: [], balances: [] } as Data);
 
-  const [kind, setKind] = useState<TransactionKind>('expense');
+  const [kind, setKind] = useState<TransactionKind>(params.kind ?? 'expense');
   const [amountText, setAmountText] = useState('');
-  const [methodKey, setMethodKey] = useState<string | null>(null);
-  const [toAccountId, setToAccountId] = useState<string | null>(null);
+  const [methodKey, setMethodKey] = useState<string | null>(params.from ? `acc:${params.from}` : null);
+  const [toAccountId, setToAccountId] = useState<string | null>(params.to ?? null);
+  // Pago de préstamo: reparto entre intereses, cargos y capital ('' = usar el sugerido)
+  const [interestText, setInterestText] = useState('');
+  const [chargesText, setChargesText] = useState('');
+  const [loanRelated, setLoanRelated] = useState(false);
+  // Abono de un préstamo que di: intereses que me pagaron (opcional)
+  const [lentInterestText, setLentInterestText] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [memberId, setMemberId] = useState<string | null>(activeMember?.id ?? null);
   const [date, setDate] = useState(isoDate());
@@ -110,13 +131,24 @@ export default function NuevoMovimiento() {
     if (!editId) return;
     Promise.all([
       supabase.from('transactions').select('*').eq('id', editId).single(),
-      supabase.from('transactions').select('id, amount').eq('related_tx_id', editId).eq('kind', 'fee').limit(1),
+      supabase.from('transactions').select('id, amount, kind, description').eq('related_tx_id', editId),
     ]).then(([t, f]) => {
+      const related = (f.data ?? []) as { id: string; amount: number; kind: string; description: string | null }[];
+      const relInterest = related.filter((r) => r.kind === 'interest').reduce((a, r) => a + Number(r.amount), 0);
+      const relCharges = related.filter((r) => r.kind === 'fee' && r.description?.startsWith('Cargos')).reduce((a, r) => a + Number(r.amount), 0);
+      const relIncome = related.filter((r) => r.kind === 'income').reduce((a, r) => a + Number(r.amount), 0);
+      const isLoanPay = relInterest > 0 || relCharges > 0;
       const tx = t.data as Transaction | null;
       if (tx) {
         setOriginal(tx);
         setKind(tx.kind);
-        setAmountText(String(tx.amount));
+        setAmountText(String(isLoanPay ? Math.round((Number(tx.amount) + relInterest + relCharges) * 100) / 100 : tx.amount));
+        if (isLoanPay) {
+          setLoanRelated(true);
+          setInterestText(String(relInterest));
+          setChargesText(String(relCharges));
+        }
+        if (relIncome > 0) setLentInterestText(String(relIncome));
         setMethodKey(tx.card_id ? `card:${tx.card_id}` : `acc:${tx.account_id}`);
         setToAccountId(tx.to_account_id);
         setCategoryId(tx.category_id);
@@ -132,7 +164,7 @@ export default function NuevoMovimiento() {
         if (tx.to_amount != null) setToAmountText(String(tx.to_amount));
         if (!MAIN_KINDS.some((k) => k.kind === tx.kind)) setShowOther(true);
       }
-      const fee = f.data?.[0];
+      const fee = isLoanPay ? undefined : related.find((r) => r.kind === 'fee');
       if (fee) {
         setFeeTx({ id: fee.id, amount: Number(fee.amount) });
         setFeeText(String(fee.amount));
@@ -180,6 +212,10 @@ export default function NuevoMovimiento() {
   const usesCategory = kind === 'expense' || kind === 'income' || kind === 'refund';
   const categories = d.categories.filter((c) => (kind === 'income' ? c.is_income : !c.is_income));
   const isRollover = kind === 'card_payment' && method?.account.kind === 'credit';
+  // Pago de un préstamo que debo: se reparte entre intereses, cargos y capital.
+  const loanAcc = kind === 'card_payment' && dest?.kind === 'loan' ? dest : null;
+  const loanInfo = loanAcc ? d.loans.find((l) => l.account_id === loanAcc.id) ?? null : null;
+  const lentSource = kind === 'transfer' && method?.account.kind === 'receivable';
   const amount = parseAmount(amountText);
 
   // --- Monedas -------------------------------------------------------------
@@ -210,6 +246,19 @@ export default function NuevoMovimiento() {
   const toSuggested = needsTo && fromRate && toRate ? Math.round(((amount * fromRate) / toRate) * 100) / 100 : null;
   const toAmount = needsTo ? parseAmount(toAmountText) || toSuggested || 0 : null;
 
+  // --- Reparto del pago de un préstamo -----------------------------------
+  const loanSplitOn = !!loanAcc && !needsTo;
+  const loanBalanceRow = loanAcc ? d.balances.find((b) => b.account_id === loanAcc.id) : undefined;
+  const loanBalance = Number(loanBalanceRow?.balance_main ?? loanBalanceRow?.balance ?? 0);
+  const loanCharges = loanAcc ? d.charges.filter((c) => c.account_id === loanAcc.id) : [];
+  const suggestedSplit = loanAcc
+    ? splitPayment(amount, loanBalance, Number(loanInfo?.annual_rate ?? loanAcc.annual_interest_rate ?? 0), loanInfo?.frequency ?? 'monthly', loanCharges)
+    : { interest: 0, capital: amount, charges: 0 };
+  const splitInterest = interestText.trim() !== '' ? parseAmount(interestText) : suggestedSplit.interest;
+  const splitCharges = chargesText.trim() !== '' ? parseAmount(chargesText) : suggestedSplit.charges;
+  const splitCapital = Math.round((amount - splitInterest - splitCharges) * 100) / 100;
+  const lentInterest = lentSource ? parseAmount(lentInterestText) : 0;
+
   function changeCurrency(c: string) {
     setTxCur(c);
     setRateText('');
@@ -239,6 +288,7 @@ export default function NuevoMovimiento() {
     if (DEST_KINDS[kind] && !dest) return Alert.alert('Destino', kind === 'card_payment' ? '¿Qué tarjeta estás pagando?' : '¿A qué cuenta va el dinero?');
     if (effCur !== cur && !rate) return Alert.alert('Tipo de cambio', `Escribe a cuánto está el ${effCur} (cuántos ${currencyInfo(cur).symbol} por 1).`);
     if (needsTo && !(toAmount && toAmount > 0)) return Alert.alert('Monto abonado', `¿Cuántos ${targetCur} se abonaron?`);
+    if (loanSplitOn && splitCapital < 0) return Alert.alert('Reparto', 'Los intereses y cargos suman más que el pago. Revisa los montos.');
 
     // Movimiento anterior al saldo inicial de la cuenta: preguntar si debe contar.
     const early = [method.account, dest].filter((a): a is Account => !!a && !!a.opening_date && date < a.opening_date);
@@ -264,7 +314,7 @@ export default function NuevoMovimiento() {
       const receipt_path = photo ? await uploadReceipt(household.id, photo) : existingReceipt;
       const row = {
         kind,
-        amount,
+        amount: loanSplitOn ? splitCapital : amount,
         occurred_on: date,
         account_id: method.account.id,
         card_id: method.card?.id ?? null,
@@ -297,8 +347,34 @@ export default function NuevoMovimiento() {
         txId = tx.id;
       }
 
+      // Préstamos: intereses, cargos (o intereses cobrados) como movimientos ligados al pago.
+      if (loanSplitOn || loanRelated || lentSource) {
+        if (editing) {
+          const { error: delErr } = await supabase.from('transactions').delete().eq('related_tx_id', txId).in('kind', ['interest', 'fee', 'income']);
+          if (delErr) throw delErr;
+        }
+        const linked = [];
+        const base = { household_id: household.id, occurred_on: date, member_id: memberId, related_tx_id: txId, currency: effCur, fx_rate: rate };
+        if (loanSplitOn && splitInterest > 0)
+          linked.push({ ...base, kind: 'interest', amount: splitInterest, account_id: method.account.id, description: `Intereses: ${loanAcc!.name}` });
+        if (loanSplitOn && splitCharges > 0)
+          linked.push({
+            ...base,
+            kind: 'fee',
+            amount: splitCharges,
+            account_id: method.account.id,
+            description: `Cargos: ${loanCharges.filter((c) => c.active).map((c) => c.name).join(', ') || loanAcc!.name}`,
+          });
+        if (lentSource && lentInterest > 0 && dest)
+          linked.push({ ...base, kind: 'income', amount: lentInterest, account_id: dest.id, description: `Intereses cobrados: ${method.account.name}` });
+        if (linked.length) {
+          const { error: lErr } = await supabase.from('transactions').insert(linked);
+          if (lErr) throw lErr;
+        }
+      }
+
       // Comisión ligada: crear, actualizar o quitar según el monto escrito.
-      const fee = (isRollover || kind === 'cash_advance') ? parseAmount(feeText) : 0;
+      const fee = (isRollover || kind === 'cash_advance') && !loanSplitOn ? parseAmount(feeText) : 0;
       if (fee > 0 && feeTx) {
         const { error: feeErr } = await supabase
           .from('transactions')
@@ -440,7 +516,7 @@ export default function NuevoMovimiento() {
 
           {DEST_KINDS[kind] ? (
             <>
-              <Label>{kind === 'card_payment' ? '¿Qué tarjeta pagas?' : '¿A dónde va?'}</Label>
+              <Label>{kind === 'card_payment' ? '¿Qué tarjeta o préstamo pagas?' : '¿A dónde va?'}</Label>
               <ChipRow>
                 {destOptions.map((a) => (
                   <Chip key={a.id} label={`${kindEmoji(a.kind)} ${a.name}`} selected={dest?.id === a.id} onPress={() => setToAccountId(a.id)} />
@@ -485,7 +561,53 @@ export default function NuevoMovimiento() {
             </>
           ) : null}
 
-          {isRollover ? (
+          {loanSplitOn && amount > 0 ? (
+            <View style={{ backgroundColor: C.bg, borderRadius: 12, padding: 12, gap: 6 }}>
+              <Text style={{ color: C.text, fontWeight: '700' }}>Reparto del pago</Text>
+              <Muted>Calculado con la tabla de amortización (saldo {money(loanBalance, effCur)}). Corrígelo con lo que diga tu comprobante.</Muted>
+              <Row>
+                <Text style={{ color: C.text, flex: 1 }}>Intereses</Text>
+                <Input
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={interestText}
+                  onChangeText={setInterestText}
+                  keyboardType="decimal-pad"
+                  placeholder={String(suggestedSplit.interest)}
+                />
+              </Row>
+              <Row>
+                <Text style={{ color: C.text, flex: 1 }}>Seguros y cargos</Text>
+                <Input
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={chargesText}
+                  onChangeText={setChargesText}
+                  keyboardType="decimal-pad"
+                  placeholder={String(suggestedSplit.charges)}
+                />
+              </Row>
+              <Row>
+                <Text style={{ color: C.text, flex: 1, fontWeight: '700' }}>A capital (baja la deuda)</Text>
+                <Text style={{ color: splitCapital < 0 ? C.danger : C.ok, fontWeight: '800' }}>{money(splitCapital, effCur)}</Text>
+              </Row>
+              {interestText || chargesText ? (
+                <Text
+                  onPress={() => {
+                    setInterestText('');
+                    setChargesText('');
+                  }}
+                  style={{ color: C.primary, fontSize: 13 }}>
+                  Volver al cálculo automático
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          {lentSource ? (
+            <View style={{ backgroundColor: C.bg, borderRadius: 12, padding: 12, gap: 6 }}>
+              <Muted>El monto de arriba es lo que te devolvieron del préstamo (baja lo que te deben).</Muted>
+              <Input value={lentInterestText} onChangeText={setLentInterestText} keyboardType="decimal-pad" placeholder="Intereses que te pagaron (opcional)" />
+            </View>
+          ) : null}
+          {isRollover && !loanSplitOn ? (
             <View style={{ backgroundColor: '#fff7ed', borderRadius: 12, padding: 12, gap: 6 }}>
               <Text style={{ color: C.warning, fontWeight: '700' }}>Estás pagando una tarjeta con otra tarjeta de crédito</Text>
               <Muted>Tu deuda total no baja: solo se mueve a {method?.account.name}. Registra la comisión si te cobraron una.</Muted>
@@ -593,5 +715,5 @@ export default function NuevoMovimiento() {
 }
 
 function kindEmoji(k: AccountKind) {
-  return k === 'credit' ? '💳' : k === 'debit' ? '🏦' : k === 'cash' ? '💵' : k === 'savings' ? '🐷' : '📄';
+  return k === 'credit' ? '💳' : k === 'debit' ? '🏦' : k === 'cash' ? '💵' : k === 'savings' ? '🐷' : k === 'receivable' ? '🤝' : '📄';
 }

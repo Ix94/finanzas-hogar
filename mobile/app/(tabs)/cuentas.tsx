@@ -103,6 +103,11 @@ export default function Cuentas() {
                 </Row>
               </Pressable>
             ))}
+            {a.kind === 'loan' || a.kind === 'receivable' ? (
+              <Text onPress={() => router.push({ pathname: '/prestamo', params: { id: a.id } })} style={{ color: C.primary, fontWeight: '600', paddingVertical: 4 }}>
+                📄 Ver cuotas, cargos y tabla de amortización ›
+              </Text>
+            ) : null}
             {a.kind === 'credit' || a.kind === 'debit' ? (
               <Text onPress={() => router.push({ pathname: '/tarjeta-nueva', params: { accountId: a.id } })} style={{ color: C.primary, fontWeight: '600', paddingVertical: 4 }}>
                 ＋ Agregar plástico {a.kind === 'credit' ? '(titular o adicional)' : 'de débito'}

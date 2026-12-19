@@ -21,6 +21,7 @@ interface Line {
 const GROUPS: { title: string; side: 'asset' | 'liability'; kinds: string[] }[] = [
   { title: '🏦 Bancos', side: 'asset', kinds: ['debit', 'savings'] },
   { title: '💵 Efectivo', side: 'asset', kinds: ['cash'] },
+  { title: '🤝 Me deben', side: 'asset', kinds: ['receivable'] },
   { title: '💳 Tarjetas de crédito', side: 'liability', kinds: ['credit'] },
   { title: '📄 Préstamos', side: 'liability', kinds: ['loan'] },
 ];

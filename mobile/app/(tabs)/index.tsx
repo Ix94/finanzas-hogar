@@ -5,6 +5,8 @@ import { Button, C, Card, Empty, H2, Loading, Muted, ProgressBar, Row, Screen } 
 import { dualMoney, isoDate, money, shortDate, utilizationColor } from '@/lib/format';
 import { pendingByCurrency, pendingLabel } from '@/lib/plan';
 import { budgetColor, monthProgress } from '@/lib/budget';
+import { chargesPerPeriod, nextPaymentDates } from '@/lib/loan';
+import { fetchLoans } from '@/lib/loanData';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import type { AccountBalance, Alert, BudgetStatus, DebtOverview, PaymentStatus } from '@/lib/types';
@@ -18,13 +20,14 @@ interface Dashboard {
   monthIncome: number;
   monthFees: number;
   budgets: BudgetStatus[];
+  loans: { id: string; name: string; kind: string; currency: string; balance: number; next: string | null; due: number }[];
 }
 
-const EMPTY: Dashboard = { balances: [], debts: [], payments: [], alerts: [], byCategory: [], monthIncome: 0, monthFees: 0, budgets: [] };
+const EMPTY: Dashboard = { balances: [], debts: [], payments: [], alerts: [], byCategory: [], monthIncome: 0, monthFees: 0, budgets: [], loans: [] };
 
 async function load(householdId: string): Promise<Dashboard> {
   const month = isoDate().slice(0, 8) + '01';
-  const [balances, debts, payments, alerts, spending, cats, income, budgets] = await Promise.all([
+  const [balances, debts, payments, alerts, spending, cats, income, budgets, loanData] = await Promise.all([
     supabase.from('account_balances').select('*').eq('household_id', householdId),
     supabase.from('debt_overview').select('*').eq('household_id', householdId).order('utilization_pct', { ascending: false }),
     supabase.from('payment_status').select('*').eq('household_id', householdId).order('days_left'),
@@ -33,7 +36,19 @@ async function load(householdId: string): Promise<Dashboard> {
     supabase.from('categories').select('id, name, icon').eq('household_id', householdId),
     supabase.from('transactions').select('amount_base, kind').eq('household_id', householdId).gte('occurred_on', month).in('kind', ['income', 'fee', 'interest']),
     supabase.from('budget_status').select('*').eq('household_id', householdId).order('pct', { ascending: false }),
+    fetchLoans(householdId).catch(() => null),
   ]);
+  const today = isoDate();
+  const loans = (loanData?.accounts ?? [])
+    .map((a) => {
+      const l = loanData!.loans.find((x) => x.account_id === a.id);
+      const balance = loanData!.balances.get(a.id) ?? 0;
+      const fixed = !!l && l.fixed_schedule && !!l.installment && !!l.first_payment_date;
+      const next = fixed ? nextPaymentDates(l!.first_payment_date, l!.frequency, today, 1)[0] ?? null : null;
+      const ch = l ? chargesPerPeriod(loanData!.charges.filter((c) => c.account_id === a.id), l.frequency) : 0;
+      return { id: a.id, name: a.name, kind: a.kind, currency: a.currency, balance, next, due: fixed ? Number(l!.installment) + ch : 0 };
+    })
+    .filter((x) => x.balance > 0.005);
   const catName = new Map((cats.data ?? []).map((c) => [c.id, `${c.icon ?? ''} ${c.name}`.trim()]));
   const sums = new Map<string, number>();
   for (const row of spending.data ?? []) {
@@ -49,6 +64,7 @@ async function load(householdId: string): Promise<Dashboard> {
     byCategory: [...sums.entries()].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total),
     monthIncome: tx.filter((t) => t.kind === 'income').reduce((a, t) => a + Number(t.amount_base), 0),
     budgets: budgets.data ?? [],
+    loans,
     monthFees: tx.filter((t) => t.kind !== 'income').reduce((a, t) => a + Number(t.amount_base), 0),
   };
 }
@@ -68,7 +84,8 @@ export default function Resumen() {
     .reduce((a, b) => a + Number(b.balance), 0);
   const maxCat = Math.max(1, ...d.byCategory.map((c) => c.total));
   const noAccounts = d.balances.length === 0;
-  const assets = liquid;
+  const receivables = d.balances.filter((b) => b.kind === 'receivable').reduce((a, b) => a + Number(b.balance), 0);
+  const assets = liquid + receivables;
   const liabilities = d.balances.filter((b) => b.kind === 'credit' || b.kind === 'loan').reduce((a, b) => a + Number(b.balance), 0);
   const net = assets - liabilities;
   const monthPct = monthProgress();
@@ -200,6 +217,33 @@ export default function Resumen() {
             );
           })}
           <Muted>Monto para no generar intereses, menos lo que ya pagaste desde el corte.</Muted>
+        </Card>
+      ) : null}
+
+      {d.loans.length > 0 ? (
+        <Card>
+          <H2>📄 Préstamos</H2>
+          {d.loans.map((l) => (
+            <Pressable key={l.id} accessibilityRole="button" onPress={() => router.push({ pathname: '/prestamo', params: { id: l.id } })}>
+              <Row style={{ paddingVertical: 4 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '600', color: C.text }}>
+                    {l.kind === 'receivable' ? '🤝 ' : ''}
+                    {l.name}
+                  </Text>
+                  <Muted>
+                    {l.next
+                      ? `${l.kind === 'receivable' ? 'Cobro' : 'Cuota'} ${money(l.due, l.currency ?? cur)} el ${shortDate(l.next)}`
+                      : l.kind === 'receivable' ? 'Te deben' : 'Sin cuota fija'}
+                  </Muted>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ fontWeight: '700', color: l.kind === 'receivable' ? C.ok : C.danger }}>{money(l.balance, l.currency ?? cur)}</Text>
+                  <Muted>{l.kind === 'receivable' ? 'te deben' : 'saldo'} ›</Muted>
+                </View>
+              </Row>
+            </Pressable>
+          ))}
         </Card>
       ) : null}
 

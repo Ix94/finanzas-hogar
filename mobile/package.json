@@ -44,7 +44,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "export:web": "expo export --platform web",
-    "test": "node --experimental-strip-types --no-warnings lib/plan.test.ts"
+    "test": "node --experimental-strip-types --no-warnings lib/plan.test.ts && node --experimental-strip-types --no-warnings lib/loan.test.ts"
   },
   "private": true
 }

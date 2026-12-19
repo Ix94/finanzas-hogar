@@ -17,6 +17,7 @@ import {
 } from '@/lib/notifications';
 import { planNotifications, type NotifPrefs } from '@/lib/plan';
 import { useApp, useHouseholdData } from '@/lib/session';
+import { fetchLoanReminders } from '@/lib/loanData';
 import { supabase } from '@/lib/supabase';
 import type { PaymentStatus, Reminder } from '@/lib/types';
 import { useNotificationSync } from '@/lib/useNotificationSync';
@@ -24,14 +25,16 @@ import { useNotificationSync } from '@/lib/useNotificationSync';
 interface Data {
   reminders: Reminder[];
   payments: PaymentStatus[];
+  loanReminders: Awaited<ReturnType<typeof fetchLoanReminders>>;
 }
 
 async function load(hid: string): Promise<Data> {
-  const [r, p] = await Promise.all([
+  const [r, p, lr] = await Promise.all([
     supabase.from('reminders').select('*').eq('household_id', hid).order('created_at'),
     supabase.from('payment_status').select('*').eq('household_id', hid),
+    fetchLoanReminders(hid).catch(() => []),
   ]);
-  return { reminders: r.data ?? [], payments: p.data ?? [] };
+  return { reminders: r.data ?? [], payments: p.data ?? [], loanReminders: lr };
 }
 
 const DAYS_BEFORE = [7, 3, 1, 0];
@@ -39,7 +42,7 @@ const QUICK_TIMES: [number, number][] = [[8, 0], [9, 0], [12, 0], [18, 0], [21, 
 
 export default function Avisos() {
   const { household, activeMember, refresh } = useApp();
-  const [d] = useHouseholdData(load, { reminders: [], payments: [] } as Data);
+  const [d] = useHouseholdData(load, { reminders: [], payments: [], loanReminders: [] } as Data);
   const [perm, setPerm] = useState<PermissionState | null>(null);
   const [prefs, setPrefs] = useState<NotifPrefs>(getPrefs);
   const { resync } = useNotificationSync(false);
@@ -152,7 +155,7 @@ export default function Avisos() {
     }
   }
 
-  const upcoming = planNotifications(d.payments, d.reminders, prefs, (n, c) => money(n, c ?? cur)).slice(0, 6);
+  const upcoming = planNotifications(d.payments, [...d.reminders, ...d.loanReminders], prefs, (n, c) => money(n, c ?? cur)).slice(0, 6);
 
   return (
     <Screen onRefresh={refresh}>

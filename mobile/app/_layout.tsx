@@ -61,6 +61,7 @@ function Navigator() {
         <Stack.Screen name="categorias" options={{ title: 'Categorías' }} />
         <Stack.Screen name="balance" options={{ title: 'Balance general' }} />
         <Stack.Screen name="presupuestos" options={{ title: 'Presupuestos' }} />
+        <Stack.Screen name="prestamo" options={{ title: 'Préstamo' }} />
         <Stack.Screen name="hogar" options={{ title: 'Hogar y personas' }} />
       </Stack.Protected>
     </Stack>
