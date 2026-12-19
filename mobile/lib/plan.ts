@@ -19,6 +19,8 @@ export interface ReminderLike {
   due_date: string | null;
   remind_days_before: number[];
   remind_hour: number;
+  /** 0–59; los recordatorios creados antes de la migración 0006 no lo traen. */
+  remind_minute?: number | null;
   is_alarm: boolean;
   active: boolean;
 }
@@ -134,7 +136,7 @@ export function planNotifications(
     for (const occ of nextOccurrences(r, now)) {
       for (const d of r.remind_days_before) {
         const date = addDays(occ, -d);
-        date.setHours(r.remind_hour, 0, 0, 0);
+        date.setHours(r.remind_hour, r.remind_minute ?? 0, 0, 0);
         if (date <= now) continue;
         out.push({
           key: `rem:${r.id}:${occ.toISOString().slice(0, 10)}:${d}`,

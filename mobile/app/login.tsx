@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 
 import { Button, C, Card, H1, Input, Label, Muted, Screen } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
@@ -48,7 +48,6 @@ export default function Login() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Screen edges={['top', 'bottom']}>
         <View style={{ height: 32 }} />
         <Text style={{ fontSize: 44 }}>🏠💳</Text>
@@ -91,7 +90,6 @@ export default function Login() {
           ¿Comparten un correo en el teléfono? Usen la misma cuenta: dentro de la app cada persona tiene su perfil.
         </Muted>
       </Screen>
-    </KeyboardAvoidingView>
   );
 }
 

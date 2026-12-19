@@ -1,14 +1,17 @@
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Image, Text, TextInput, View } from 'react-native';
 
+import { CategoryEditor } from '@/components/categories';
+import { DateField } from '@/components/pickers';
 import { Button, C, Card, Chip, ChipRow, Label, Input, Loading, Muted, Row, Screen } from '@/components/ui';
+import { confirmAction } from '@/lib/confirm';
 import { daysAgo, isoDate, money, parseAmount } from '@/lib/format';
 import { currencyInfo } from '@/lib/currencies';
 import { useApp, useHouseholdData } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { pickImage, uploadReceipt } from '@/lib/upload';
-import type { Account, AccountKind, Card as CardT, Category, TransactionKind } from '@/lib/types';
+import type { Account, AccountKind, Card as CardT, Category, Transaction, TransactionKind } from '@/lib/types';
 
 interface Data {
   accounts: Account[];
@@ -18,8 +21,8 @@ interface Data {
 
 async function load(householdId: string): Promise<Data> {
   const [a, c, cat] = await Promise.all([
-    supabase.from('accounts').select('*').eq('household_id', householdId).eq('archived', false).order('created_at'),
-    supabase.from('cards').select('*').eq('household_id', householdId).eq('archived', false).order('created_at'),
+    supabase.from('accounts').select('*').eq('household_id', householdId).order('created_at'),
+    supabase.from('cards').select('*').eq('household_id', householdId).order('created_at'),
     supabase.from('categories').select('*').eq('household_id', householdId).eq('archived', false).order('name'),
   ]);
   return { accounts: a.data ?? [], cards: c.data ?? [], categories: cat.data ?? [] };
@@ -65,7 +68,10 @@ const DEST_KINDS: Partial<Record<TransactionKind, AccountKind[]>> = {
 
 const RECENT_KEY = (memberId: string) => `finanzas.recent.${memberId}`;
 
+/** Registrar un movimiento, o editarlo si llega `?id=`. */
 export default function NuevoMovimiento() {
+  const { id: editId } = useLocalSearchParams<{ id?: string }>();
+  const editing = !!editId;
   const { household, members, activeMember, refresh } = useApp();
   const [d, loading] = useHouseholdData(load, { accounts: [], cards: [], categories: [] } as Data);
 
@@ -83,6 +89,43 @@ export default function NuevoMovimiento() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showOther, setShowOther] = useState(false);
+  const [showCatEditor, setShowCatEditor] = useState(false);
+  // Edición: movimiento original y su comisión ligada (si la hay)
+  const [original, setOriginal] = useState<Transaction | null>(null);
+  const [feeTx, setFeeTx] = useState<{ id: string; amount: number } | null>(null);
+  const [existingReceipt, setExistingReceipt] = useState<string | null>(null);
+  const [editLoaded, setEditLoaded] = useState(!editing);
+
+  useEffect(() => {
+    if (!editId) return;
+    Promise.all([
+      supabase.from('transactions').select('*').eq('id', editId).single(),
+      supabase.from('transactions').select('id, amount').eq('related_tx_id', editId).eq('kind', 'fee').limit(1),
+    ]).then(([t, f]) => {
+      const tx = t.data as Transaction | null;
+      if (tx) {
+        setOriginal(tx);
+        setKind(tx.kind);
+        setAmountText(String(tx.amount));
+        setMethodKey(tx.card_id ? `card:${tx.card_id}` : `acc:${tx.account_id}`);
+        setToAccountId(tx.to_account_id);
+        setCategoryId(tx.category_id);
+        setMemberId(tx.member_id);
+        setDate(tx.occurred_on);
+        setDescription(tx.description ?? '');
+        setInstallments(tx.installments || 1);
+        setIsShared(tx.is_shared ?? true);
+        setExistingReceipt(tx.receipt_path);
+        if (!MAIN_KINDS.some((k) => k.kind === tx.kind)) setShowOther(true);
+      }
+      const fee = f.data?.[0];
+      if (fee) {
+        setFeeTx({ id: fee.id, amount: Number(fee.amount) });
+        setFeeText(String(fee.amount));
+      }
+      setEditLoaded(true);
+    });
+  }, [editId]);
 
   const memberName = useMemo(() => new Map(members.map((m) => [m.id, m.display_name])), [members]);
   const cur = household?.currency ?? 'MXN';
@@ -90,8 +133,9 @@ export default function NuevoMovimiento() {
   // Medios de pago, ordenados: usados recientemente por esta persona, luego sus propias tarjetas.
   const methods = useMemo<Method[]>(() => {
     const list: Method[] = [];
-    for (const acc of d.accounts) {
-      const accCards = d.cards.filter((c) => c.account_id === acc.id);
+    const keep = (archived: boolean, id: string) => !archived || id === original?.account_id || id === original?.card_id;
+    for (const acc of d.accounts.filter((a) => keep(a.archived, a.id))) {
+      const accCards = d.cards.filter((c) => c.account_id === acc.id && keep(c.archived, c.id));
       for (const c of accCards) {
         const extra =
           c.role === 'adicional'
@@ -111,12 +155,12 @@ export default function NuevoMovimiento() {
       return 200;
     };
     return list.sort((a, b) => score(a) - score(b));
-  }, [d.accounts, d.cards, memberName, activeMember]);
+  }, [d.accounts, d.cards, memberName, activeMember, original]);
 
   const sourceMethods = methods.filter((m) => SOURCE_KINDS[kind].includes(m.account.kind));
   const method = sourceMethods.find((m) => m.key === methodKey) ?? sourceMethods[0] ?? null;
   const destOptions = DEST_KINDS[kind]
-    ? d.accounts.filter((a) => DEST_KINDS[kind]!.includes(a.kind) && a.id !== method?.account.id)
+    ? d.accounts.filter((a) => DEST_KINDS[kind]!.includes(a.kind) && a.id !== method?.account.id && (!a.archived || a.id === original?.to_account_id))
     : [];
   const dest = destOptions.find((a) => a.id === toAccountId) ?? null;
   const usesCategory = kind === 'expense' || kind === 'income' || kind === 'refund';
@@ -125,6 +169,7 @@ export default function NuevoMovimiento() {
   const amount = parseAmount(amountText);
 
   function changeKind(k: TransactionKind) {
+    setShowCatEditor(false);
     setKind(k);
     setToAccountId(null);
     setCategoryId(null);
@@ -144,34 +189,47 @@ export default function NuevoMovimiento() {
     if (!household || !method) return;
     if (amount <= 0) return Alert.alert('Monto', 'Escribe un monto mayor a cero.');
     if (DEST_KINDS[kind] && !dest) return Alert.alert('Destino', kind === 'card_payment' ? '¿Qué tarjeta estás pagando?' : '¿A qué cuenta va el dinero?');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Alert.alert('Fecha', 'Usa el formato AAAA-MM-DD.');
 
     setSaving(true);
     try {
-      const receipt_path = photo ? await uploadReceipt(household.id, photo) : null;
-      const { data: tx, error } = await supabase
-        .from('transactions')
-        .insert({
-          household_id: household.id,
-          kind,
-          amount,
-          occurred_on: date,
-          account_id: method.account.id,
-          card_id: method.card?.id ?? null,
-          to_account_id: dest?.id ?? null,
-          member_id: memberId,
-          category_id: usesCategory ? categoryId : null,
-          description: description.trim() || null,
-          installments,
-          is_shared: isShared,
-          receipt_path,
-        })
-        .select('id')
-        .single();
-      if (error) throw error;
+      const receipt_path = photo ? await uploadReceipt(household.id, photo) : existingReceipt;
+      const row = {
+        kind,
+        amount,
+        occurred_on: date,
+        account_id: method.account.id,
+        card_id: method.card?.id ?? null,
+        to_account_id: dest?.id ?? null,
+        member_id: memberId,
+        category_id: usesCategory ? categoryId : null,
+        description: description.trim() || null,
+        installments,
+        is_shared: isShared,
+        receipt_path,
+      };
+      let txId = editId ?? '';
+      if (editing) {
+        const { error } = await supabase.from('transactions').update(row).eq('id', editId);
+        if (error) throw error;
+      } else {
+        const { data: tx, error } = await supabase
+          .from('transactions')
+          .insert({ ...row, household_id: household.id })
+          .select('id')
+          .single();
+        if (error) throw error;
+        txId = tx.id;
+      }
 
-      const fee = parseAmount(feeText);
-      if ((isRollover || kind === 'cash_advance') && fee > 0) {
+      // Comisión ligada: crear, actualizar o quitar según el monto escrito.
+      const fee = (isRollover || kind === 'cash_advance') ? parseAmount(feeText) : 0;
+      if (fee > 0 && feeTx) {
+        const { error: feeErr } = await supabase
+          .from('transactions')
+          .update({ amount: fee, occurred_on: date, account_id: method.account.id, member_id: memberId })
+          .eq('id', feeTx.id);
+        if (feeErr) throw feeErr;
+      } else if (fee > 0) {
         const { error: feeErr } = await supabase.from('transactions').insert({
           household_id: household.id,
           kind: 'fee',
@@ -179,9 +237,12 @@ export default function NuevoMovimiento() {
           occurred_on: date,
           account_id: method.account.id,
           member_id: memberId,
-          related_tx_id: tx.id,
+          related_tx_id: txId,
           description: kind === 'cash_advance' ? 'Comisión por disposición' : 'Comisión por pago con tarjeta',
         });
+        if (feeErr) throw feeErr;
+      } else if (feeTx) {
+        const { error: feeErr } = await supabase.from('transactions').delete().eq('id', feeTx.id);
         if (feeErr) throw feeErr;
       }
 
@@ -198,7 +259,23 @@ export default function NuevoMovimiento() {
     }
   }
 
-  if (loading && d.accounts.length === 0) return <Loading />;
+  async function removeTx() {
+    if (!editId) return;
+    const ok = await confirmAction(
+      'Eliminar movimiento',
+      `${money(amount, cur)}${feeTx ? ' y su comisión ligada' : ''}. Esta acción no se puede deshacer.`,
+      'Eliminar',
+      true,
+    );
+    if (!ok) return;
+    const { error: e1 } = await supabase.from('transactions').delete().eq('related_tx_id', editId);
+    const { error: e2 } = await supabase.from('transactions').delete().eq('id', editId);
+    if (e1 || e2) return Alert.alert('Error', (e1 ?? e2)!.message);
+    await refresh();
+    router.back();
+  }
+
+  if ((loading && d.accounts.length === 0) || !editLoaded) return <Loading />;
   if (d.accounts.length === 0) {
     return (
       <Screen>
@@ -211,8 +288,8 @@ export default function NuevoMovimiento() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Screen edges={['bottom']}>
+        <Stack.Screen options={{ title: editing ? 'Editar movimiento' : 'Nuevo movimiento' }} />
         <ChipRow>
           {MAIN_KINDS.map((k) => (
             <Chip key={k.kind} label={k.label} selected={kind === k.kind} onPress={() => changeKind(k.kind)} />
@@ -237,7 +314,7 @@ export default function NuevoMovimiento() {
               keyboardType="decimal-pad"
               placeholder="0.00"
               placeholderTextColor="#c4c7cf"
-              autoFocus
+              autoFocus={!editing}
               style={{ flex: 1, minWidth: 0, width: '100%', fontSize: 34, fontWeight: '700', color: C.text, paddingVertical: 4 }}
             />
           </Row>
@@ -284,7 +361,21 @@ export default function NuevoMovimiento() {
                 {categories.map((c) => (
                   <Chip key={c.id} label={`${c.icon ?? ''} ${c.name}`} selected={categoryId === c.id} onPress={() => setCategoryId(categoryId === c.id ? null : c.id)} />
                 ))}
+                <Chip label={showCatEditor ? 'Cerrar' : '＋ Nueva'} onPress={() => setShowCatEditor(!showCatEditor)} />
+                <Chip label="✏️ Editar" onPress={() => router.push('/categorias')} />
               </ChipRow>
+              {showCatEditor && household ? (
+                <CategoryEditor
+                  householdId={household.id}
+                  isIncome={kind === 'income'}
+                  onSaved={(c) => {
+                    setShowCatEditor(false);
+                    setCategoryId(c.id);
+                    refresh();
+                  }}
+                  onCancel={() => setShowCatEditor(false)}
+                />
+              ) : null}
             </>
           ) : null}
         </Card>
@@ -303,7 +394,7 @@ export default function NuevoMovimiento() {
             <Chip label="Ayer" selected={date === daysAgo(1)} onPress={() => setDate(daysAgo(1))} />
             <Chip label="Antier" selected={date === daysAgo(2)} onPress={() => setDate(daysAgo(2))} />
           </ChipRow>
-          <Input value={date} onChangeText={setDate} placeholder="AAAA-MM-DD" />
+          <DateField value={date} onChange={setDate} />
 
           {kind === 'expense' && method?.account.kind === 'credit' ? (
             <>
@@ -337,11 +428,17 @@ export default function NuevoMovimiento() {
             {photo ? <Chip label="✕ Quitar" onPress={() => setPhoto(null)} /> : null}
           </Row>
           {photo ? <Image source={{ uri: photo }} style={{ width: 120, height: 160, borderRadius: 8 }} /> : null}
+          {!photo && existingReceipt ? <Muted>📎 Ya tiene un ticket guardado. Toma otra foto solo si quieres reemplazarlo.</Muted> : null}
         </Card>
 
-        <Button title={`Guardar ${amount > 0 ? money(amount, cur) : ''}`} onPress={save} loading={saving} disabled={!method || amount <= 0} />
+        <Button
+          title={`${editing ? 'Guardar cambios' : 'Guardar'} ${amount > 0 ? money(amount, cur) : ''}`}
+          onPress={save}
+          loading={saving}
+          disabled={!method || amount <= 0}
+        />
+        {editing ? <Button title="Eliminar movimiento" onPress={removeTx} variant="danger" /> : null}
       </Screen>
-    </KeyboardAvoidingView>
   );
 }
 

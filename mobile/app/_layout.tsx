@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
+import { KeyboardRoot } from '@/components/keyboard';
 import { C, Loading } from '@/components/ui';
 import { AppProvider, useApp } from '@/lib/session';
 import { configureNotifications } from '@/lib/notifications';
@@ -16,6 +17,7 @@ configureNotifications();
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
+      <KeyboardRoot>
       <StatusBar style="dark" />
       {isConfigured ? (
         <AppProvider>
@@ -24,6 +26,7 @@ export default function RootLayout() {
       ) : (
         <NotConfigured />
       )}
+      </KeyboardRoot>
     </SafeAreaProvider>
   );
 }
@@ -50,8 +53,9 @@ function Navigator() {
       <Stack.Protected guard={ready}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="nuevo" options={{ title: 'Nuevo movimiento', presentation: 'modal' }} />
-        <Stack.Screen name="cuenta-nueva" options={{ title: 'Nueva cuenta o tarjeta de crédito', presentation: 'modal' }} />
-        <Stack.Screen name="tarjeta-nueva" options={{ title: 'Nuevo plástico', presentation: 'modal' }} />
+        <Stack.Screen name="cuenta-nueva" options={{ title: 'Cuenta', presentation: 'modal' }} />
+        <Stack.Screen name="tarjeta-nueva" options={{ title: 'Plástico', presentation: 'modal' }} />
+        <Stack.Screen name="categorias" options={{ title: 'Categorías' }} />
         <Stack.Screen name="hogar" options={{ title: 'Hogar y personas' }} />
       </Stack.Protected>
     </Stack>

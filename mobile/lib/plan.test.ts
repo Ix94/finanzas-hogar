@@ -32,3 +32,12 @@ console.log('salud', JSON.stringify(h));
 assert.equal(h.score, 49); assert.equal(h.level, 'serious');
 assert.equal(healthScore({ avgIncome: 0, avgSpending: 0, liquid: 0, totalDebt: 0, totalLimit: 0, rollovers90d: 0, overdueCount: 0 }).score, null);
 console.log('OK todas las pruebas');
+
+// Minutos exactos en recordatorios (migración 0006)
+{
+  const now = new Date(2026, 11, 1, 8, 0);
+  const plan = planNotifications([], [{ ...r31, id: 'm', remind_hour: 7, remind_minute: 45, remind_days_before: [0] }], DEFAULT_PREFS, money, now);
+  assert.equal(plan[0].date.getHours(), 7);
+  assert.equal(plan[0].date.getMinutes(), 45);
+  console.log('OK minutos en recordatorios');
+}

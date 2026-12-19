@@ -1,18 +1,23 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 
-import { Button, Card, Chip, ChipRow, Input, Label, Muted, Screen } from '@/components/ui';
+import { Button, Card, Chip, ChipRow, Input, Label, Loading, Muted, Row, Screen } from '@/components/ui';
+import { bankSuggestions, mergeBanks } from '@/lib/banks';
+import { confirmAction } from '@/lib/confirm';
 import { parseAmount } from '@/lib/format';
 import { useApp } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
-import { ACCOUNT_KIND_LABEL, type AccountKind } from '@/lib/types';
+import { ACCOUNT_KIND_LABEL, type Account, type AccountKind } from '@/lib/types';
 
 const KINDS: AccountKind[] = ['credit', 'debit', 'cash', 'savings', 'loan'];
-const BANKS = ['BBVA', 'Banamex', 'Santander', 'Banorte', 'HSBC', 'Scotiabank', 'Nu', 'Inbursa', 'Amex', 'Otro'];
 
-export default function CuentaNueva() {
+/** Crear una cuenta o tarjeta de crédito, o editarla si llega `?id=`. */
+export default function CuentaForm() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const editing = !!id;
   const { household, members, activeMember, refresh } = useApp();
+  const [loaded, setLoaded] = useState(!editing);
   const [kind, setKind] = useState<AccountKind>('credit');
   const [name, setName] = useState('');
   const [bank, setBank] = useState<string | null>(null);
@@ -25,13 +30,84 @@ export default function CuentaNueva() {
   const [last4, setLast4] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Bancos guardados del hogar
+  const [savedBanks, setSavedBanks] = useState<{ id: string; name: string }[]>([]);
+  const [newBank, setNewBank] = useState('');
+  const [addingBank, setAddingBank] = useState(false);
+  const [managingBanks, setManagingBanks] = useState(false);
+
   const isCredit = kind === 'credit';
   const hasCard = kind === 'credit' || kind === 'debit';
+  const householdId = household?.id;
+
+  useEffect(() => {
+    if (!householdId) return;
+    supabase
+      .from('banks')
+      .select('id, name')
+      .eq('household_id', householdId)
+      .order('name')
+      .then(({ data }) => setSavedBanks(data ?? []));
+  }, [householdId]);
+
+  useEffect(() => {
+    if (!id) return;
+    supabase
+      .from('accounts')
+      .select('*')
+      .eq('id', id)
+      .single()
+      .then(({ data }) => {
+        const a = data as Account | null;
+        if (a) {
+          setKind(a.kind);
+          setName(a.name);
+          setBank(a.bank);
+          setOwner(a.owner_member_id);
+          setBalance(String(a.opening_balance ?? ''));
+          setLimit(a.credit_limit != null ? String(a.credit_limit) : '');
+          setCutDay(a.statement_day != null ? String(a.statement_day) : '');
+          setDueDays(a.payment_due_days != null ? String(a.payment_due_days) : '20');
+          setRate(a.annual_interest_rate != null ? String(a.annual_interest_rate) : '');
+        }
+        setLoaded(true);
+      });
+  }, [id]);
+
+  // El banco actual de la cuenta siempre aparece, aunque no esté en la lista guardada.
+  const banks = mergeBanks(
+    [...(bank ? [bank] : []), ...savedBanks.map((b) => b.name)],
+    bankSuggestions(household?.currency),
+  );
+  const sameBank = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+
+  /** Guarda el banco en la lista del hogar (si ya existe, no pasa nada). */
+  async function rememberBank(bankName: string) {
+    if (!householdId || savedBanks.some((b) => sameBank(b.name, bankName))) return;
+    const { data } = await supabase.from('banks').insert({ household_id: householdId, name: bankName }).select('id, name').single();
+    if (data) setSavedBanks((prev) => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
+  }
+
+  async function addBank() {
+    const n = newBank.trim();
+    if (!n) return;
+    await rememberBank(n);
+    setBank(n);
+    setNewBank('');
+    setAddingBank(false);
+  }
+
+  async function forgetBank(b: { id: string; name: string }) {
+    const ok = await confirmAction('Quitar banco', `¿Quitar “${b.name}” de la lista del hogar? Las cuentas que ya lo usan no cambian.`, 'Quitar', true);
+    if (!ok) return;
+    await supabase.from('banks').delete().eq('id', b.id);
+    setSavedBanks((prev) => prev.filter((x) => x.id !== b.id));
+  }
 
   async function save() {
     if (!household) return;
     const finalName = name.trim() || [bank, ACCOUNT_KIND_LABEL[kind]].filter(Boolean).join(' ');
-    if (!finalName) return Alert.alert('Nombre', 'Ponle un nombre, p. ej. “BBVA Azul”.');
+    if (!finalName) return Alert.alert('Nombre', 'Ponle un nombre, p. ej. “BAC Visa”.');
     const day = Number(cutDay);
     if (isCredit && !(day >= 1 && day <= 31)) return Alert.alert('Fecha de corte', 'Escribe el día de corte (1 a 31). Viene en tu estado de cuenta.');
     if (isCredit && parseAmount(limit) <= 0) return Alert.alert('Límite', 'Escribe el límite de crédito.');
@@ -39,33 +115,38 @@ export default function CuentaNueva() {
 
     setSaving(true);
     try {
-      const { data: acc, error } = await supabase
-        .from('accounts')
-        .insert({
-          household_id: household.id,
-          kind,
-          name: finalName,
-          bank: bank && bank !== 'Otro' ? bank : null,
-          owner_member_id: owner,
-          currency: household.currency,
-          opening_balance: parseAmount(balance),
-          credit_limit: isCredit ? parseAmount(limit) : null,
-          statement_day: isCredit ? day : null,
-          payment_due_days: isCredit ? Number(dueDays) || 20 : null,
-          annual_interest_rate: isCredit || kind === 'loan' ? parseAmount(rate) || null : null,
-        })
-        .select('id')
-        .single();
-      if (error) throw error;
-      if (hasCard && owner && last4) {
-        const { error: cErr } = await supabase.from('cards').insert({
-          household_id: household.id,
-          account_id: acc.id,
-          holder_member_id: owner,
-          role: 'titular',
-          last4,
-        });
-        if (cErr) throw cErr;
+      if (bank) await rememberBank(bank);
+      const row = {
+        kind,
+        name: finalName,
+        bank: bank || null,
+        owner_member_id: owner,
+        opening_balance: parseAmount(balance),
+        credit_limit: isCredit ? parseAmount(limit) : null,
+        statement_day: isCredit ? day : null,
+        payment_due_days: isCredit ? Number(dueDays) || 20 : null,
+        annual_interest_rate: isCredit || kind === 'loan' ? parseAmount(rate) || null : null,
+      };
+      if (editing) {
+        const { error } = await supabase.from('accounts').update(row).eq('id', id);
+        if (error) throw error;
+      } else {
+        const { data: acc, error } = await supabase
+          .from('accounts')
+          .insert({ ...row, household_id: household.id, currency: household.currency })
+          .select('id')
+          .single();
+        if (error) throw error;
+        if (hasCard && owner && last4) {
+          const { error: cErr } = await supabase.from('cards').insert({
+            household_id: household.id,
+            account_id: acc.id,
+            holder_member_id: owner,
+            role: 'titular',
+            last4,
+          });
+          if (cErr) throw cErr;
+        }
       }
       await refresh();
       router.back();
@@ -76,66 +157,120 @@ export default function CuentaNueva() {
     }
   }
 
+  /** Si la cuenta tiene movimientos se archiva (se conserva el historial); si no, se borra. */
+  async function removeAccount() {
+    if (!id) return;
+    const [{ count: a }, { count: b }] = await Promise.all([
+      supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('account_id', id),
+      supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('to_account_id', id),
+    ]);
+    const used = (a ?? 0) + (b ?? 0);
+    if (used > 0) {
+      const ok = await confirmAction(
+        'Archivar cuenta',
+        `Tiene ${used} movimiento(s). Se archiva: deja de aparecer, pero su historial y los análisis se conservan. Puedes restaurarla desde Tarjetas → Ver archivadas.`,
+        'Archivar',
+        true,
+      );
+      if (!ok) return;
+      const { error } = await supabase.from('accounts').update({ archived: true }).eq('id', id);
+      if (error) return Alert.alert('Error', error.message);
+    } else {
+      const ok = await confirmAction('Eliminar cuenta', 'No tiene movimientos. Se eliminará junto con sus plásticos.', 'Eliminar', true);
+      if (!ok) return;
+      const { error } = await supabase.from('accounts').delete().eq('id', id);
+      if (error) return Alert.alert('Error', error.message);
+    }
+    await refresh();
+    router.back();
+  }
+
+  if (!loaded) return <Loading />;
+
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Screen edges={['bottom']}>
-        <Card>
-          <Label>Tipo</Label>
-          <ChipRow>
-            {KINDS.map((k) => (
-              <Chip key={k} label={ACCOUNT_KIND_LABEL[k]} selected={k === kind} onPress={() => setKind(k)} />
-            ))}
-          </ChipRow>
-          {kind !== 'cash' ? (
-            <>
-              <Label>Banco</Label>
+    <Screen edges={['bottom']}>
+      <Stack.Screen options={{ title: editing ? 'Editar cuenta' : 'Nueva cuenta o tarjeta de crédito' }} />
+      <Card>
+        <Label>Tipo</Label>
+        <ChipRow>
+          {KINDS.map((k) => (
+            <Chip key={k} label={ACCOUNT_KIND_LABEL[k]} selected={k === kind} onPress={() => setKind(k)} />
+          ))}
+        </ChipRow>
+        {kind !== 'cash' ? (
+          <>
+            <Label>Banco</Label>
+            {managingBanks ? (
+              <>
+                <Muted>Toca un banco para quitarlo de la lista del hogar.</Muted>
+                <ChipRow>
+                  {savedBanks.map((b) => (
+                    <Chip key={b.id} label={`✕ ${b.name}`} onPress={() => forgetBank(b)} />
+                  ))}
+                  <Chip label="Listo" selected onPress={() => setManagingBanks(false)} />
+                </ChipRow>
+              </>
+            ) : (
               <ChipRow>
-                {BANKS.map((b) => (
-                  <Chip key={b} label={b} selected={bank === b} onPress={() => setBank(b)} />
+                {banks.map((b) => (
+                  <Chip key={b.name} label={b.name} selected={sameBank(bank, b.name)} onPress={() => setBank(sameBank(bank, b.name) ? null : b.name)} />
                 ))}
+                <Chip label={addingBank ? 'Cerrar' : '＋ Otro banco'} onPress={() => setAddingBank(!addingBank)} />
+                {savedBanks.length > 0 ? <Chip label="✏️ Lista" onPress={() => setManagingBanks(true)} /> : null}
               </ChipRow>
-            </>
-          ) : null}
-          <Label>Nombre</Label>
-          <Input value={name} onChangeText={setName} placeholder={isCredit ? 'BBVA Azul' : kind === 'cash' ? 'Cartera' : 'Nómina'} />
-          <Label>Titular (dueño de la {isCredit ? 'línea de crédito' : 'cuenta'})</Label>
+            )}
+            {addingBank ? (
+              <Row>
+                <Input style={{ flex: 1, minWidth: 0 }} value={newBank} onChangeText={setNewBank} placeholder="Nombre del banco" autoFocus onSubmitEditing={addBank} />
+                <Chip label="Agregar" onPress={addBank} />
+              </Row>
+            ) : null}
+            <Muted>Los bancos que uses o agregues quedan guardados para todo el hogar.</Muted>
+          </>
+        ) : null}
+        <Label>Nombre</Label>
+        <Input value={name} onChangeText={setName} placeholder={isCredit ? 'BAC Visa' : kind === 'cash' ? 'Cartera' : 'Cuenta de ahorro'} />
+        <Label>Titular (dueño de la {isCredit ? 'línea de crédito' : 'cuenta'})</Label>
+        <ChipRow>
+          {members.filter((m) => !m.archived).map((m) => (
+            <Chip key={m.id} label={m.display_name} color={m.color} selected={owner === m.id} onPress={() => setOwner(m.id)} />
+          ))}
+        </ChipRow>
+        <Label>
+          {editing ? (isCredit || kind === 'loan' ? 'Deuda al registrarla' : 'Saldo al registrarla') : isCredit || kind === 'loan' ? 'Deuda actual' : 'Saldo actual'}
+        </Label>
+        <Input value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder="0.00" />
+        {editing ? <Muted>Es el punto de partida. Los movimientos registrados se suman o restan a partir de aquí.</Muted> : null}
+      </Card>
+
+      {isCredit ? (
+        <Card>
+          <Label>Límite de crédito</Label>
+          <Input value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder="30,000" />
+          <Label>Día de corte</Label>
+          <Input value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" placeholder="Ej. 15" maxLength={2} />
+          <Label>Días para pagar después del corte</Label>
           <ChipRow>
-            {members.filter((m) => !m.archived).map((m) => (
-              <Chip key={m.id} label={m.display_name} color={m.color} selected={owner === m.id} onPress={() => setOwner(m.id)} />
+            {['20', '21', '25', '28'].map((n) => (
+              <Chip key={n} label={`${n} días`} selected={dueDays === n} onPress={() => setDueDays(n)} />
             ))}
           </ChipRow>
-          <Label>{isCredit || kind === 'loan' ? 'Deuda actual' : 'Saldo actual'}</Label>
-          <Input value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder="0.00" />
+          <Input value={dueDays} onChangeText={setDueDays} keyboardType="number-pad" maxLength={2} />
+          <Label>Tasa de interés anual (opcional)</Label>
+          <Input value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="Ej. 54" />
         </Card>
+      ) : null}
 
-        {isCredit ? (
-          <Card>
-            <Label>Límite de crédito</Label>
-            <Input value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder="30,000" />
-            <Label>Día de corte</Label>
-            <Input value={cutDay} onChangeText={setCutDay} keyboardType="number-pad" placeholder="Ej. 15" maxLength={2} />
-            <Label>Días para pagar después del corte</Label>
-            <ChipRow>
-              {['20', '21', '25', '28'].map((n) => (
-                <Chip key={n} label={`${n} días`} selected={dueDays === n} onPress={() => setDueDays(n)} />
-              ))}
-            </ChipRow>
-            <Input value={dueDays} onChangeText={setDueDays} keyboardType="number-pad" maxLength={2} />
-            <Label>Tasa de interés anual (CAT o tasa, opcional)</Label>
-            <Input value={rate} onChangeText={setRate} keyboardType="decimal-pad" placeholder="Ej. 65" />
-          </Card>
-        ) : null}
+      {hasCard && !editing ? (
+        <Card>
+          <Label>Últimos 4 dígitos del plástico del titular (opcional)</Label>
+          <Input value={last4} onChangeText={(t) => setLast4(t.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" placeholder="1234" maxLength={4} />
+          <Muted>Nunca escribas el número completo. Las tarjetas adicionales se agregan después desde la pestaña Tarjetas.</Muted>
+        </Card>
+      ) : null}
 
-        {hasCard ? (
-          <Card>
-            <Label>Últimos 4 dígitos del plástico del titular (opcional)</Label>
-            <Input value={last4} onChangeText={(t) => setLast4(t.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" placeholder="1234" maxLength={4} />
-            <Muted>Nunca escribas el número completo. Las tarjetas adicionales se agregan después desde la pestaña Tarjetas.</Muted>
-          </Card>
-        ) : null}
-
-        <Button title="Guardar" onPress={save} loading={saving} />
-      </Screen>
-    </KeyboardAvoidingView>
+      <Button title={editing ? 'Guardar cambios' : 'Guardar'} onPress={save} loading={saving} />
+      {editing ? <Button title="Archivar o eliminar cuenta" onPress={removeAccount} variant="secondary" /> : null}
+    </Screen>
   );
 }

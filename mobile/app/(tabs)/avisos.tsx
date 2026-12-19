@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, View } from 'react-native';
 
+import { DateField, TimeField } from '@/components/pickers';
 import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
-import { money, parseAmount, shortDate, isoDate } from '@/lib/format';
+import { money, parseAmount, shortDate, isoDate, timeLabel } from '@/lib/format';
 import {
   getPermissionState,
   getPrefs,
@@ -34,7 +35,7 @@ async function load(hid: string): Promise<Data> {
 }
 
 const DAYS_BEFORE = [7, 3, 1, 0];
-const HOURS = [8, 9, 12, 18, 21];
+const QUICK_TIMES: [number, number][] = [[8, 0], [9, 0], [12, 0], [18, 0], [21, 0]];
 
 export default function Avisos() {
   const { household, activeMember, refresh } = useApp();
@@ -52,8 +53,10 @@ export default function Avisos() {
   const [date, setDate] = useState(isoDate());
   const [before, setBefore] = useState<number[]>([3, 1, 0]);
   const [hour, setHour] = useState(9);
+  const [minute, setMinute] = useState(0);
   const [isAlarm, setIsAlarm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const refreshPerm = useCallback(() => {
     getPermissionState().then(setPerm);
@@ -77,14 +80,39 @@ export default function Avisos() {
     resync();
   }
 
-  async function addReminder() {
+  function resetForm() {
+    setEditingId(null);
+    setTitle('');
+    setAmount('');
+    setDay('');
+    setMonthly(true);
+    setDate(isoDate());
+    setBefore([3, 1, 0]);
+    setHour(9);
+    setMinute(0);
+    setIsAlarm(false);
+  }
+
+  /** Carga un recordatorio en el formulario para cambiarlo (incluida la hora y los minutos). */
+  function startEdit(r: Reminder) {
+    setEditingId(r.id);
+    setTitle(r.title);
+    setAmount(r.amount ? String(r.amount) : '');
+    setMonthly(r.repeat === 'monthly');
+    setDay(r.day_of_month ? String(r.day_of_month) : '');
+    setDate(r.due_date ?? isoDate());
+    setBefore(r.remind_days_before);
+    setHour(r.remind_hour);
+    setMinute(r.remind_minute ?? 0);
+    setIsAlarm(r.is_alarm);
+  }
+
+  async function saveReminder() {
     if (!household || !title.trim()) return Alert.alert('Recordatorio', 'Escribe qué hay que recordar.');
     const dom = Number(day);
     if (monthly && !(dom >= 1 && dom <= 31)) return Alert.alert('Día', 'Escribe el día del mes (1 a 31).');
-    if (!monthly && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Alert.alert('Fecha', 'Usa el formato AAAA-MM-DD.');
     setBusy(true);
-    const { error } = await supabase.from('reminders').insert({
-      household_id: household.id,
+    const row = {
       title: title.trim(),
       amount: parseAmount(amount) || null,
       repeat: monthly ? 'monthly' : 'none',
@@ -92,14 +120,15 @@ export default function Avisos() {
       due_date: monthly ? null : date,
       remind_days_before: before.length ? before : [0],
       remind_hour: hour,
+      remind_minute: minute,
       is_alarm: isAlarm,
-      created_by_member: activeMember?.id ?? null,
-    });
+    };
+    const { error } = editingId
+      ? await supabase.from('reminders').update(row).eq('id', editingId)
+      : await supabase.from('reminders').insert({ ...row, household_id: household.id, created_by_member: activeMember?.id ?? null });
     setBusy(false);
     if (error) return Alert.alert('Error', error.message);
-    setTitle('');
-    setAmount('');
-    setDay('');
+    resetForm();
     refresh();
   }
 
@@ -146,7 +175,7 @@ export default function Avisos() {
         {prefs.dailyNudge ? (
           <ChipRow>
             {[20, 21, 22].map((h) => (
-              <Chip key={h} label={`${h}:00`} selected={prefs.nudgeHour === h} onPress={() => updatePrefs({ ...prefs, nudgeHour: h })} />
+              <Chip key={h} label={timeLabel(h)} selected={prefs.nudgeHour === h} onPress={() => updatePrefs({ ...prefs, nudgeHour: h })} />
             ))}
           </ChipRow>
         ) : null}
@@ -158,7 +187,11 @@ export default function Avisos() {
         <Muted>Los ven y reciben todos los teléfonos del hogar, aunque compartan el mismo correo.</Muted>
         {d.reminders.length === 0 ? <Muted>Aún no hay. Ejemplos: renta, luz, colegiatura, seguro del coche.</Muted> : null}
         {d.reminders.map((r) => (
-          <Pressable key={r.id} onLongPress={() => remove(r)} style={{ paddingVertical: 6, opacity: r.active ? 1 : 0.5 }}>
+          <Pressable
+            key={r.id}
+            onPress={() => startEdit(r)}
+            onLongPress={() => remove(r)}
+            style={{ paddingVertical: 6, opacity: r.active ? 1 : 0.5, backgroundColor: editingId === r.id ? C.bg : undefined, borderRadius: 8 }}>
             <Row>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.text, fontWeight: '600' }}>
@@ -172,8 +205,9 @@ export default function Avisos() {
                     .sort((a, b) => b - a)
                     .map((n) => (n === 0 ? 'el día' : `${n} d antes`))
                     .join(', ')}{' '}
-                  a las {r.remind_hour}:00
+                  a las {timeLabel(r.remind_hour, r.remind_minute ?? 0)}
                 </Muted>
+                {editingId === r.id ? <Text style={{ color: C.primary, fontSize: 12, fontWeight: '700' }}>✏️ Editando: cambia los datos abajo ↓</Text> : null}
               </View>
               <Text onPress={() => toggleActive(r)} style={{ color: C.primary, fontWeight: '600' }}>
                 {r.active ? 'Pausar' : 'Activar'}
@@ -181,9 +215,9 @@ export default function Avisos() {
             </Row>
           </Pressable>
         ))}
-        {d.reminders.length > 0 ? <Muted>Mantén presionado un recordatorio para eliminarlo.</Muted> : null}
+        {d.reminders.length > 0 ? <Muted>Toca un recordatorio para cambiarlo; mantenlo presionado para eliminarlo.</Muted> : null}
 
-        <Label>Nuevo recordatorio</Label>
+        <Label>{editingId ? '✏️ Editando recordatorio' : 'Nuevo recordatorio'}</Label>
         <Input value={title} onChangeText={setTitle} placeholder="Pagar la luz" />
         <Input value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="Monto (opcional)" />
         <ChipRow>
@@ -193,7 +227,7 @@ export default function Avisos() {
         {monthly ? (
           <Input value={day} onChangeText={setDay} keyboardType="number-pad" maxLength={2} placeholder="Día del mes (ej. 15)" />
         ) : (
-          <Input value={date} onChangeText={setDate} placeholder="AAAA-MM-DD" />
+          <DateField value={date} onChange={setDate} />
         )}
         <Label>Avisar</Label>
         <ChipRow>
@@ -207,9 +241,25 @@ export default function Avisos() {
           ))}
         </ChipRow>
         <Label>Hora</Label>
+        <TimeField
+          hour={hour}
+          minute={minute}
+          onChange={(h, m) => {
+            setHour(h);
+            setMinute(m);
+          }}
+        />
         <ChipRow>
-          {HOURS.map((h) => (
-            <Chip key={h} label={`${h}:00`} selected={hour === h} onPress={() => setHour(h)} />
+          {QUICK_TIMES.map(([h, m]) => (
+            <Chip
+              key={h}
+              label={timeLabel(h, m)}
+              selected={hour === h && minute === m}
+              onPress={() => {
+                setHour(h);
+                setMinute(m);
+              }}
+            />
           ))}
         </ChipRow>
         <ToggleRow
@@ -218,7 +268,8 @@ export default function Avisos() {
           value={isAlarm}
           onChange={setIsAlarm}
         />
-        <Button title="Guardar recordatorio" onPress={addReminder} loading={busy} disabled={!title.trim()} />
+        <Button title={editingId ? 'Guardar cambios' : 'Guardar recordatorio'} onPress={saveReminder} loading={busy} disabled={!title.trim()} />
+        {editingId ? <Button title="Cancelar edición" onPress={resetForm} variant="secondary" /> : null}
       </Card>
 
       <Card>
@@ -230,7 +281,8 @@ export default function Avisos() {
               {u.title}
             </Text>
             <Muted>
-              {shortDate(isoDate(u.date))} {u.date.getHours()}:00{u.alarm ? ' ⏰' : ''}
+              {shortDate(isoDate(u.date))} {timeLabel(u.date.getHours(), u.date.getMinutes())}
+              {u.alarm ? ' ⏰' : ''}
             </Muted>
           </Row>
         ))}

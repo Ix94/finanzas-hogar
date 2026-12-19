@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
 
@@ -102,7 +103,13 @@ export default function Movimientos() {
             const rollover = t.kind === 'card_payment' && a?.kind === 'credit';
             const title = t.description || (category ? `${category.icon ?? ''} ${category.name}` : TX_KIND_LABEL[t.kind]);
             return (
-              <Pressable key={t.id} onLongPress={() => remove(t)} style={{ paddingVertical: 6 }}>
+              <Pressable
+                key={t.id}
+                accessibilityRole="button"
+                accessibilityHint="Abre el movimiento para editarlo"
+                onPress={() => router.push({ pathname: '/nuevo', params: { id: t.id } })}
+                onLongPress={() => remove(t)}
+                style={{ paddingVertical: 6 }}>
                 <Row>
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: C.text, fontWeight: '600' }}>
@@ -132,7 +139,7 @@ export default function Movimientos() {
           })}
         </Card>
       ))}
-      {filtered.length > 0 ? <Muted style={{ textAlign: 'center' }}>Mantén presionado un movimiento para eliminarlo.</Muted> : null}
+      {filtered.length > 0 ? <Muted style={{ textAlign: 'center' }}>Toca un movimiento para editarlo; mantenlo presionado para eliminarlo.</Muted> : null}
     </Screen>
   );
 }

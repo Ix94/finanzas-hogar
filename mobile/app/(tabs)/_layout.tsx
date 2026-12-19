@@ -27,11 +27,15 @@ function AddButton() {
         marginRight: 16,
         backgroundColor: C.primary,
         borderRadius: 999,
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         paddingVertical: 8,
         opacity: pressed ? 0.8 : 1,
       })}>
-      <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>＋ Registrar</Text>
+      {/* Con letra del sistema grande el texto se partía en dos líneas: se limita el
+          crecimiento y se fuerza una sola línea. */}
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>
+        ＋ Registrar
+      </Text>
     </Pressable>
   );
 }
@@ -44,8 +48,14 @@ function HouseButton() {
       accessibilityLabel="Hogar y personas"
       onPress={() => router.push('/hogar')}
       style={({ pressed }) => ({ marginLeft: 16, flexDirection: 'row', alignItems: 'center', gap: 6, opacity: pressed ? 0.6 : 1 })}>
-      <Text style={{ fontSize: 20 }}>👥</Text>
-      {activeMember ? <Text style={{ color: C.muted, fontSize: 13 }}>{activeMember.display_name}</Text> : null}
+      <Text style={{ fontSize: 20 }} maxFontSizeMultiplier={1.15}>
+        👥
+      </Text>
+      {activeMember ? (
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: C.muted, fontSize: 13, maxWidth: 72 }}>
+          {activeMember.display_name}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -75,6 +85,7 @@ export default function TabLayout() {
           headerLeft: () => <HouseButton />,
           headerRight: () => <AddButton />,
           headerTitleAlign: 'center',
+          headerTitleAllowFontScaling: false,
           sceneStyle: { backgroundColor: C.bg },
         }}>
         <Tabs.Screen name="index" options={{ title: 'Resumen', tabBarIcon: icon('📊') }} />

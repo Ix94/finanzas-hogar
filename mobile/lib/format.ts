@@ -33,6 +33,28 @@ export function shortDate(iso: string | null | undefined): string {
   return `${d} ${MONTHS[m - 1]}`;
 }
 
+const WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+/** "2026-12-06" -> Date local (sin desfase de zona horaria). */
+export function fromIso(iso: string | null | undefined): Date {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return new Date();
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** "2026-12-06" -> "sáb 6 dic 2026" */
+export function longDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = fromIso(iso);
+  return WEEKDAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+}
+
+/** (21, 5) -> "9:05 p. m." */
+export function timeLabel(hour: number, minute = 0): string {
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return h12 + ':' + String(minute).padStart(2, '0') + (hour < 12 ? ' a. m.' : ' p. m.');
+}
+
 /** Acepta "1,234.50", "1234,5" o "1234.5". */
 export function parseAmount(text: string): number {
   const clean = text.replace(/[^0-9.,]/g, '');

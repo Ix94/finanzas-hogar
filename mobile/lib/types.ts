@@ -56,6 +56,7 @@ export interface Category {
   name: string;
   icon: string | null;
   is_income: boolean;
+  archived?: boolean;
 }
 
 export interface Transaction {
@@ -71,6 +72,7 @@ export interface Transaction {
   description: string | null;
   installments: number;
   receipt_path: string | null;
+  is_shared?: boolean;
   created_at: string;
 }
 

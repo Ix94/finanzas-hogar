@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleProp,
   StyleSheet,
   Text,
@@ -13,6 +12,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { KeyboardScroll } from './keyboard';
 
 export const C = {
   bg: '#f6f7fb',
@@ -43,12 +44,12 @@ export function Screen({
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={edges}>
       {scroll ? (
-        <ScrollView
+        <KeyboardScroll
           contentContainerStyle={s.screen}
           keyboardShouldPersistTaps="handled"
           refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}>
           {children}
-        </ScrollView>
+        </KeyboardScroll>
       ) : (
         <View style={[s.screen, { flex: 1 }]}>{children}</View>
       )}
