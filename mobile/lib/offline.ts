@@ -248,9 +248,12 @@ export const offlineFetch: typeof fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
   const method = (init.method ?? 'GET').toUpperCase();
   const isRest = url.includes('/rest/v1/');
-  const isUpload = url.includes('/storage/v1/object/') && !url.includes('/object/sign') && method === 'POST';
+  const isUpload =
+    url.includes('/storage/v1/object/') && !url.includes('/object/sign') && !url.includes('/object/list/') && method === 'POST';
   // Autenticación, tiempo real, firmas de fotos: siempre directo.
   if (!isRest && !isUpload) return realFetch(input, init);
+  // Reiniciar la app: nunca desde caché ni en cola (solo con internet).
+  if (url.includes('/rest/v1/rpc/reset_household')) return realFetch(input, init);
 
   const headers = headersToObject(init.headers);
   const isRpc = url.includes('/rest/v1/rpc/');

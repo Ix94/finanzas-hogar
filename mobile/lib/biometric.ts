@@ -28,13 +28,14 @@ export async function biometricAvailable(): Promise<boolean> {
 }
 
 /** Pide la huella. Siempre pregunta (se usa para activar la opción). */
-export async function authenticate(reason: string): Promise<boolean> {
+export async function authenticate(reason: string, onlyBiometric = false): Promise<boolean> {
   if (Platform.OS === 'web') return true;
   try {
     const r = await LocalAuthentication.authenticateAsync({
       promptMessage: reason,
       cancelLabel: 'Cancelar',
-      disableDeviceFallback: false, // permite PIN o patrón si la huella falla
+      // Normalmente permite PIN o patrón si la huella falla; para borrar todo, solo huella/rostro.
+      disableDeviceFallback: onlyBiometric,
     });
     return r.success;
   } catch {

@@ -44,6 +44,7 @@ supabase/migrations/0006_tanda1.sql   Minutos en recordatorios y bancos del hoga
 supabase/migrations/0007_tanda2.sql   Fechas exactas de corte, administrador y permisos por persona
 supabase/migrations/0008_monedas.sql  Varias monedas (tarjetas bimoneda, tipo de cambio), balance general y alertas de presupuesto
 supabase/migrations/0009_prestamos.sql Préstamos (cuota nivelada, cargos) y corrección del pago pendiente con saldo inicial
+supabase/migrations/0010_reiniciar.sql Reiniciar la aplicación (borra los datos del hogar; solo quien lo creó)
 .github/workflows/                  APK de Android y keep-alive de Supabase
 ```
 
@@ -54,7 +55,7 @@ supabase/migrations/0009_prestamos.sql Préstamos (cuota nivelada, cargos) y cor
 2. Guarda la contraseña de la base de datos en un lugar seguro.
 
 ### 2. Aplicar las migraciones
-Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql`, `0003_receipts.sql`, `0004_assistant.sql`, `0005_grants.sql`, `0006_tanda1.sql`, `0007_tanda2.sql`, `0008_monedas.sql` y `0009_prestamos.sql`.
+Opción fácil: **SQL Editor** → pega y ejecuta en orden `0001_init.sql`, `0002_alerts.sql`, `0003_receipts.sql`, `0004_assistant.sql`, `0005_grants.sql`, `0006_tanda1.sql`, `0007_tanda2.sql`, `0008_monedas.sql`, `0009_prestamos.sql` y `0010_reiniciar.sql`.
 
 Opción CLI:
 ```bash

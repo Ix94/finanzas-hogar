@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Share, Text, View } from 'react-native';
 
 import { FxCard } from '@/components/FxCard';
+import { ResetCard } from '@/components/ResetCard';
 import { SecurityCard } from '@/components/SecurityCard';
 import { Button, C, Card, Chip, ChipRow, H2, Input, Label, Muted, Row, Screen } from '@/components/ui';
 import { CURRENCIES, currencyInfo } from '@/lib/currencies';
@@ -78,6 +79,8 @@ export default function Hogar() {
   }
 
   const mine = members.filter((m) => myMemberIds.includes(m.id));
+  const founder = founderId(household, members);
+  const iAmFounder = founder != null && myMemberIds.includes(founder);
 
   return (
     <Screen onRefresh={refresh} edges={['bottom']}>
@@ -155,6 +158,8 @@ export default function Hogar() {
       {household ? <FxCard householdId={household.id} base={household.currency} /> : null}
 
       <SecurityCard />
+
+      {household && iAmFounder ? <ResetCard householdId={household.id} onDone={refresh} /> : null}
 
       <Muted style={{ textAlign: 'center' }}>Sesión: {session?.user.email}</Muted>
       <Button title="Cerrar sesión" onPress={signOut} variant="secondary" />

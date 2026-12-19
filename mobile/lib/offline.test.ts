@@ -117,4 +117,18 @@ assert.deepEqual(sent.map((s) => JSON.parse(String(s.body)).n), [1, 2]);
 off.clearOfflineData();
 online = false;
 await assert.rejects(off.offlineFetch(U, { headers: { accept: 'application/json' } }));
+
+// 10) Reiniciar la app: con red va directo; sin red falla (nunca caché ni cola)
+const RESET = 'https://x.supabase.co/rest/v1/rpc/reset_household';
+const resetInit = { method: 'POST', headers: {}, body: '{"p_confirm":"BORRAR"}' };
+online = true;
+r = await off.offlineFetch(RESET, resetInit);
+assert.equal(r.status, 201);
+online = false;
+await assert.rejects(off.offlineFetch(RESET, resetInit), 'sin red no responde con una copia guardada');
+assert.equal(off.getSyncState().pending, 0, 'no queda en cola');
+
+// 11) Listar fotos no es una subida: sin red falla en vez de quedar en cola
+await assert.rejects(off.offlineFetch('https://x.supabase.co/storage/v1/object/list/receipts', { method: 'POST', headers: {}, body: '{}' }));
+assert.equal(off.getSyncState().pending, 0);
 console.log('OK modo sin internet');
